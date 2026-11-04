@@ -5,6 +5,23 @@ export {
   type PasswordHasher,
 } from './password-hasher';
 export {
+  DEFAULT_ABSOLUTE_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
+  SESSION_TOKEN_PREFIX,
+  SIGNIN_RATE_LIMIT,
+  createSignInService,
+  csrfTokenFor,
+  csrfTokenMatches,
+  type AuthenticateResult,
+  type PasswordAccount,
+  type SessionRecord,
+  type SignInInput,
+  type SignInResult,
+  type SignInService,
+  type SignInServiceOptions,
+  type SignInStorage,
+} from './sign-in-service';
+export {
   DEFAULT_SETUP_TOKEN_TTL_MS,
   FIRST_ADMIN_ROLE,
   MAX_PASSWORD_LENGTH,

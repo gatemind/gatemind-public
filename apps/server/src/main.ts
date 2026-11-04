@@ -1,5 +1,7 @@
 import { composeOss } from '@gatemind/composition';
 import { createEnvFileSecretStore, loadConfigOrExit } from '@gatemind/config';
+import { buildSignIn } from './sign-in-setup';
+import { createSignInRoute } from './sign-in-route';
 import { startFirstAdminSetup } from './first-admin-setup';
 import { createSetupRoute } from './setup-route';
 import { startServer } from './server';
@@ -33,6 +35,18 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  let signIn: Awaited<ReturnType<typeof buildSignIn>>;
+  try {
+    signIn = await buildSignIn(runtime, secretStore);
+  } catch (error) {
+    await runtime.close();
+    say(`Gatemind cannot start. ${describeStartupError(error)}`);
+    process.exit(1);
+  }
+
+  const signInRoute = createSignInRoute(() => signIn);
+  const setupRoute = createSetupRoute(setup.service);
+
   let running: Awaited<ReturnType<typeof startServer>>;
   try {
     running = await startServer({
@@ -41,7 +55,8 @@ async function main(): Promise<void> {
       shutdownGraceMs: config.shutdownGraceMs,
       exit: (code) => process.exit(code),
       log: say,
-      routes: createSetupRoute(setup.service),
+      routes: (request, response) =>
+        signInRoute(request, response) || setupRoute(request, response),
     });
   } catch (error) {
     await runtime.close();

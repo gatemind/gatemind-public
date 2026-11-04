@@ -9,6 +9,7 @@ import type { Connection, RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Database, createDatabase } from '../connection';
 import { runCoreMigrations } from '../migrate';
+import { SessionRepository } from '../identity/sign-in-store';
 import { NON_TENANT_TABLES, coreSchema } from '../schema';
 import {
   DEFAULT_ENVIRONMENT_ID,
@@ -36,7 +37,17 @@ let appConnection: Connection;
 let app: Database;
 
 async function wipeHierarchy(): Promise<void> {
-  for (const table of ['tenant_keys', 'environments', 'projects', 'workspaces', 'organizations']) {
+  // Children first: sessions and credentials reference users, which reference organizations.
+  for (const table of [
+    'sessions',
+    'user_credentials',
+    'users',
+    'tenant_keys',
+    'environments',
+    'projects',
+    'workspaces',
+    'organizations',
+  ]) {
     await migrator.query(`DELETE FROM ${table}`);
   }
 }
@@ -181,6 +192,7 @@ describe('the organization is the only tenant boundary (ARC-024)', () => {
       'environments',
       'organizations',
       'projects',
+      'sessions',
       'setupTokens',
       'tenantKeys',
       'userCredentials',
@@ -192,6 +204,7 @@ describe('the organization is the only tenant boundary (ARC-024)', () => {
       coreSchema.projects,
       coreSchema.environments,
       coreSchema.tenantKeys,
+      coreSchema.sessions,
       coreSchema.setupTokens,
       coreSchema.userCredentials,
       coreSchema.users,
@@ -222,6 +235,12 @@ describe('cross-tenant harness on the hierarchy repositories (ARC-022, NFR2)', (
         workspaceId: 'ws-fixture',
         name: 'fixture',
       });
+      await migrator.query('INSERT INTO users (tenant_id, id, email, role) VALUES (?, ?, ?, ?)', [
+        id,
+        'user-fixture',
+        `fixture@${id}.test`,
+        'owner',
+      ]);
     }
   });
 
@@ -249,14 +268,30 @@ describe('cross-tenant harness on the hierarchy repositories (ARC-022, NFR2)', (
         name: nameFor(marker, id),
       }),
     },
+    {
+      // Sessions carry the marker in the token hash: it is short, unique per tenant and mutable.
+      name: 'sessions',
+      repositoryFor: (id: string) => new SessionRepository(app.db, tenant(id)),
+      makeRow: (id: string, marker: string) => ({
+        id,
+        userId: 'user-fixture',
+        tokenHash: marker,
+        lastSeenAt: new Date('2026-11-04T10:00:00Z'),
+        idleExpiresAt: new Date('2030-01-01T00:00:00Z'),
+        absoluteExpiresAt: new Date('2030-01-01T00:00:00Z'),
+      }),
+      makePatch: (marker: string) => ({ tokenHash: marker }),
+      markerOf: (row: unknown) => String((row as { tokenHash: string }).tokenHash),
+    },
   ];
 
   for (const subject of subjects) {
     const scenarios = crossTenantScenarios(
       {
-        ...subject,
+        // The name-based defaults apply unless a subject brings its own (sessions use tokenHash).
         makePatch: (marker: string) => ({ name: `${marker}|patch` }),
         markerOf,
+        ...subject,
       },
       { tenantA, tenantB },
     );

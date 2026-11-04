@@ -53,6 +53,12 @@ export {
   UserRepository,
 } from './identity/first-admin-store';
 export {
+  SessionRepository,
+  SignInStore,
+  SignInUserRepository,
+  type NewSessionRow,
+} from './identity/sign-in-store';
+export {
   CORE_MIGRATIONS_FOLDER,
   type RunCoreMigrationsOptions,
   runCoreMigrations,

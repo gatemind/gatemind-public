@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   foreignKey,
+  int,
   mysqlTable,
   primaryKey,
   timestamp,
@@ -23,6 +24,10 @@ export const userCredentials = mysqlTable(
     userId: varchar('user_id', { length: 64 }).notNull(),
     type: varchar('type', { length: 16 }).notNull(),
     secret: varchar('secret', { length: 512 }).notNull(),
+    /** Consecutive failed password sign-ins; reset on success (escalating lockout, AC3). */
+    failedSignIns: int('failed_sign_ins').notNull().default(0),
+    /** Account refuses sign-in until this instant when set. */
+    lockedUntil: timestamp('locked_until', { fsp: 3 }),
     createdAt: timestamp('created_at', { fsp: 3 })
       .notNull()
       .default(sql`CURRENT_TIMESTAMP(3)`),

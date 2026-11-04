@@ -29,6 +29,20 @@
       "when": 1793796172417,
       "tag": "0003_identity_and_setup",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1793798903424,
+      "tag": "0004_safe_ulik",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1793900000000,
+      "tag": "0005_sign_in_lockout",
+      "breakpoints": true
     }
   ]
 }

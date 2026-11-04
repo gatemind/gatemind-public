@@ -1,6 +1,7 @@
 import { environments } from './environments';
 import { organizations } from './organizations';
 import { projects } from './projects';
+import { sessions } from './sessions';
 import { setupTokens } from './setup-tokens';
 import { tenantKeys } from './tenant-keys';
 import { userCredentials } from './user-credentials';
@@ -11,6 +12,7 @@ export {
   environments,
   organizations,
   projects,
+  sessions,
   setupTokens,
   tenantKeys,
   userCredentials,
@@ -28,6 +30,7 @@ export const coreSchema = {
   users,
   userCredentials,
   setupTokens,
+  sessions,
 } as const;
 
 /** Name of the core migration journal table, separate from any ee journal (ARC-052). */
