@@ -1,0 +1,13 @@
+# Keep secrets, local state and build output out of the image build context.
+.git
+.github
+node_modules
+dist
+coverage
+.nx
+.env
+.env.*
+!.env.example
+infrastructure
+*.log
+.DS_Store

@@ -1,0 +1,127 @@
+# Minimal Compose profile (Story 1.8, FR-1, ARC-058): the application, its migration job, MySQL and
+# two Valkey instances. One command starts it:
+#
+#   node tools/compose/init-env.mjs        creates infrastructure/compose/.env with random secrets
+#   docker compose -f infrastructure/compose/compose.yml up --build
+#
+# DEV/INTERNAL ONLY. Do not publish or distribute this file or the image it builds. Two ADR gates
+# have not passed yet: the dependency license scan and the BullMQ compatibility test on Valkey
+# (ADR 0003), and the MySQL Community license and image terms are not recorded in ADR 0001
+# (LIC-011). Epic 7 and Epic 8 clear these before a public release.
+#
+# Every secret comes from the environment or from infrastructure/compose/.env. Nothing here is a
+# default credential (SEC-080), and there is no default master key (SEC-011).
+name: gatemind-minimal
+
+x-app: &app # Built from the workspace root. The `migrate` and `app` services share one image.
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  image: gatemind-dev/app:local
+
+services:
+  mysql:
+    image: mysql:9.7@sha256:df90258da46f6e7ff8574ff84f17618aba0765cac749928299c69fd4e7cb8ad8
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${GATEMIND_DB_ROOT_PASSWORD:?run node tools/compose/init-env.mjs}
+      GATEMIND_DB_APP_PASSWORD: ${GATEMIND_DB_APP_PASSWORD:?run node tools/compose/init-env.mjs}
+      GATEMIND_DB_MIGRATOR_PASSWORD: ${GATEMIND_DB_MIGRATOR_PASSWORD:?run node tools/compose/init-env.mjs}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Cache, rate-limit counters and pub/sub (CachePort, RateLimiterPort). May evict (ADR 0003).
+  valkey-cache:
+    image: valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${GATEMIND_CACHE_PASSWORD:?run node tools/compose/init-env.mjs}
+    command:
+      - sh
+      - -c
+      - exec valkey-server --requirepass "$$REDISCLI_AUTH" --maxmemory 128mb --maxmemory-policy allkeys-lru --save "" --appendonly no
+    healthcheck:
+      test: ['CMD-SHELL', 'valkey-cli --no-auth-warning -a "$$REDISCLI_AUTH" ping | grep -q PONG']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # BullMQ queues (QueuePort). A different instance from the cache, and it never evicts (SEC-022,
+  # ADR 0003): losing a queued job silently is worse than refusing a write.
+  valkey-queue:
+    image: valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${GATEMIND_QUEUE_PASSWORD:?run node tools/compose/init-env.mjs}
+    command:
+      - sh
+      - -c
+      - exec valkey-server --requirepass "$$REDISCLI_AUTH" --maxmemory-policy noeviction --appendonly yes
+    volumes:
+      - valkey-queue-data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'valkey-cli --no-auth-warning -a "$$REDISCLI_AUTH" ping | grep -q PONG']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Runs once per start, as the migration user, then exits. The application waits for it to
+  # succeed. It needs no master key and no Valkey.
+  migrate:
+    <<: *app
+    command: ['node', 'migrate.mjs']
+    restart: 'no'
+    environment:
+      GATEMIND_MIGRATION_DATABASE_URL: mysql://gatemind_migrator:${GATEMIND_DB_MIGRATOR_PASSWORD:?run node tools/compose/init-env.mjs}@mysql:3306/gatemind
+      GATEMIND_MIGRATION_AUDIT_DATABASE_URL: mysql://gatemind_migrator:${GATEMIND_DB_MIGRATOR_PASSWORD:?run node tools/compose/init-env.mjs}@mysql:3306/gatemind_audit
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    restart: unless-stopped
+    environment:
+      # Empty on purpose when unset: the container then starts and stops with the Story 1.2 error
+      # ("The master key is missing") instead of Compose stopping before anything runs, and no
+      # default key is ever used.
+      GATEMIND_MASTER_KEY: ${GATEMIND_MASTER_KEY:-}
+      GATEMIND_HTTP_PORT: '8080'
+      GATEMIND_SHUTDOWN_GRACE_SECONDS: ${GATEMIND_SHUTDOWN_GRACE_SECONDS:-30}
+      GATEMIND_DATABASE_URL: mysql://gatemind_app:${GATEMIND_DB_APP_PASSWORD:?run node tools/compose/init-env.mjs}@mysql:3306/gatemind
+      GATEMIND_AUDIT_DATABASE_URL: mysql://gatemind_app:${GATEMIND_DB_APP_PASSWORD:?run node tools/compose/init-env.mjs}@mysql:3306/gatemind_audit
+      GATEMIND_CACHE_URL: redis://:${GATEMIND_CACHE_PASSWORD:?run node tools/compose/init-env.mjs}@valkey-cache:6379
+      GATEMIND_QUEUE_URL: redis://:${GATEMIND_QUEUE_PASSWORD:?run node tools/compose/init-env.mjs}@valkey-queue:6379
+    ports:
+      - '127.0.0.1:${GATEMIND_PUBLISH_PORT:-8080}:8080'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      valkey-cache:
+        condition: service_healthy
+      valkey-queue:
+        condition: service_healthy
+    # Ready means the Story 1.7 readiness check answers 200: database, audit database, cache and
+    # queue are all reachable.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 5s
+    # Leave the application longer than its own grace period to finish before Compose sends SIGKILL.
+    stop_grace_period: 40s
+
+volumes:
+  mysql-data:
+  valkey-queue-data:
