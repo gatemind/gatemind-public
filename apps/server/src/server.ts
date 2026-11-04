@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { OssRuntime } from '@gatemind/composition';
 import {
   type GracefulShutdown,
@@ -21,6 +22,8 @@ export interface StartServerOptions {
   readonly checkTimeoutMs?: number;
   readonly exit: (code: number) => void;
   readonly log?: (message: string) => void;
+  /** Handles extra routes (for example the first-Admin setup). Returns `true` when it took the request. */
+  readonly routes?: (request: IncomingMessage, response: ServerResponse) => boolean;
 }
 
 export interface RunningServer {
@@ -49,6 +52,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
 
   const server = createServer((request, response) => {
     if (handleHealth(request, response)) return;
+    if (options.routes?.(request, response)) return;
     response.writeHead(404, {
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Length': Buffer.byteLength(NOT_FOUND),

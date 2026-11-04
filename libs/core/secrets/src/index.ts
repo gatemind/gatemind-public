@@ -8,6 +8,7 @@ export {
   dekWrapAad,
 } from './envelope-encryption';
 export type { TenantKeyDirectory, TenantKeyStorage } from './key-storage';
+export { type KeyedHasher, createKeyedHasher } from './keyed-hash';
 export {
   MASTER_KEY_NAME,
   PREVIOUS_MASTER_KEY_NAME,

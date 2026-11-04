@@ -181,7 +181,10 @@ describe('the organization is the only tenant boundary (ARC-024)', () => {
       'environments',
       'organizations',
       'projects',
+      'setupTokens',
       'tenantKeys',
+      'userCredentials',
+      'users',
       'workspaces',
     ]);
     for (const table of [
@@ -189,6 +192,9 @@ describe('the organization is the only tenant boundary (ARC-024)', () => {
       coreSchema.projects,
       coreSchema.environments,
       coreSchema.tenantKeys,
+      coreSchema.setupTokens,
+      coreSchema.userCredentials,
+      coreSchema.users,
     ]) {
       expect(Object.keys(table)).toContain('tenantId');
     }

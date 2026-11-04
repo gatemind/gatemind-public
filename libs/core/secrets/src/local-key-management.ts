@@ -18,7 +18,8 @@ interface MasterKey {
   readonly kek: Buffer;
 }
 
-function decodeMasterKey(secret: Secret, label: string): Buffer {
+/** Decodes the master key text to bytes. The caller owns the buffer and must wipe it. */
+export function decodeMasterKey(secret: Secret, label: string): Buffer {
   const value = secret.reveal();
   const decoded = /^[A-Za-z0-9+/_-]+={0,2}$/.test(value) ? Buffer.from(value, 'base64') : undefined;
   if (decoded === undefined || decoded.length < MIN_MASTER_KEY_BYTES) {

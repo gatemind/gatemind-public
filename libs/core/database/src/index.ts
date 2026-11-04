@@ -44,6 +44,15 @@ export {
   WorkspaceRepository,
 } from './hierarchy/repositories';
 export {
+  FirstAdminStore,
+  type FirstAdminInput,
+  type FirstAdminResult,
+  type NewSetupToken,
+  SetupTokenRepository,
+  UserCredentialRepository,
+  UserRepository,
+} from './identity/first-admin-store';
+export {
   CORE_MIGRATIONS_FOLDER,
   type RunCoreMigrationsOptions,
   runCoreMigrations,
@@ -57,7 +66,10 @@ export {
   environments,
   organizations,
   projects,
+  setupTokens,
   tenantKeys,
+  userCredentials,
+  users,
   workspaces,
 } from './schema';
 export type {

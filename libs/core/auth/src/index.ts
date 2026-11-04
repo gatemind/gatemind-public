@@ -1,0 +1,26 @@
+export {
+  DEFAULT_PASSWORD_HASH_PARAMS,
+  createPasswordHasher,
+  type PasswordHashParams,
+  type PasswordHasher,
+} from './password-hasher';
+export {
+  DEFAULT_SETUP_TOKEN_TTL_MS,
+  FIRST_ADMIN_ROLE,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  PASSWORD_CREDENTIAL_TYPE,
+  SETUP_RATE_LIMIT,
+  SETUP_TOKEN_PREFIX,
+  SetupTokenError,
+  createSetupService,
+  isAcceptablePassword,
+  normalizeEmail,
+  type CompleteFirstAdminInput,
+  type CompleteFirstAdminResult,
+  type FirstAdminStorage,
+  type InvalidField,
+  type IssuedSetupToken,
+  type SetupService,
+  type SetupServiceOptions,
+} from './setup-service';

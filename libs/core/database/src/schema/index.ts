@@ -1,10 +1,22 @@
 import { environments } from './environments';
 import { organizations } from './organizations';
 import { projects } from './projects';
+import { setupTokens } from './setup-tokens';
 import { tenantKeys } from './tenant-keys';
+import { userCredentials } from './user-credentials';
+import { users } from './users';
 import { workspaces } from './workspaces';
 
-export { environments, organizations, projects, tenantKeys, workspaces };
+export {
+  environments,
+  organizations,
+  projects,
+  setupTokens,
+  tenantKeys,
+  userCredentials,
+  users,
+  workspaces,
+};
 
 /** Every table of the core schema (ARC-052). Tables of any other edition never appear here. */
 export const coreSchema = {
@@ -13,6 +25,9 @@ export const coreSchema = {
   projects,
   environments,
   tenantKeys,
+  users,
+  userCredentials,
+  setupTokens,
 } as const;
 
 /** Name of the core migration journal table, separate from any ee journal (ARC-052). */
