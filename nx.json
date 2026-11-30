@@ -32,6 +32,7 @@
     "test": {
       "executor": "nx:run-commands",
       "cache": true,
+      "parallelism": false,
       "inputs": ["default"],
       "options": {
         "command": "vitest run --root {projectRoot} --passWithNoTests"

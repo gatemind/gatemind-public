@@ -9,7 +9,7 @@ import type { Connection, RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Database, createDatabase } from '../connection';
 import { runCoreMigrations } from '../migrate';
-import { SessionRepository } from '../identity/sign-in-store';
+import { SessionRepository, SignInUserRepository } from '../identity/sign-in-store';
 import { NON_TENANT_TABLES, coreSchema } from '../schema';
 import {
   DEFAULT_ENVIRONMENT_ID,
@@ -38,10 +38,12 @@ let app: Database;
 
 async function wipeHierarchy(): Promise<void> {
   // Children first: sessions and credentials reference users, which reference organizations.
+  // Setup tokens reference organizations too, so they go before it (another suite leaves them).
   for (const table of [
     'sessions',
     'user_credentials',
     'users',
+    'setup_tokens',
     'tenant_keys',
     'environments',
     'projects',
@@ -267,6 +269,18 @@ describe('cross-tenant harness on the hierarchy repositories (ARC-022, NFR2)', (
         projectId: 'proj-fixture',
         name: nameFor(marker, id),
       }),
+    },
+    {
+      // Users carry the marker in the e-mail local part; the address is unique per tenant.
+      name: 'users',
+      repositoryFor: (id: string) => new SignInUserRepository(app.db, tenant(id)),
+      makeRow: (id: string, marker: string) => ({
+        id,
+        email: `${marker}@users.test`,
+        role: 'member',
+      }),
+      makePatch: (marker: string) => ({ email: `${marker}@users.test` }),
+      markerOf: (row: unknown) => String((row as { email: string }).email).split('@')[0]!,
     },
     {
       // Sessions carry the marker in the token hash: it is short, unique per tenant and mutable.

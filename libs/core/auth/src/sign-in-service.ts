@@ -38,7 +38,11 @@ export interface SignInStorage {
     readonly idleExpiresAt: Date;
     readonly absoluteExpiresAt: Date;
   }): Promise<void>;
-  recordFailedSignIn(credentialId: string, failedSignIns: number, lockedUntil: Date | null): Promise<void>;
+  recordFailedSignIn(
+    credentialId: string,
+    failedSignIns: number,
+    lockedUntil: Date | null,
+  ): Promise<void>;
   resetFailedSignIns(credentialId: string): Promise<void>;
   findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | undefined>;
   touchSession(id: string, now: Date, idleExpiresAt: Date): Promise<void>;
@@ -173,13 +177,28 @@ function looksLikeSessionToken(value: string): boolean {
  * - only a keyed hash of a session token is stored; passwords and tokens never reach audit entries.
  */
 export async function createSignInService(options: SignInServiceOptions): Promise<SignInService> {
-  const { storage, passwordHasher, sessionHasher, csrfHasher, accountHasher, audit, rateLimiter, clock } =
-    options;
+  const {
+    storage,
+    passwordHasher,
+    sessionHasher,
+    csrfHasher,
+    accountHasher,
+    audit,
+    rateLimiter,
+    clock,
+  } = options;
   const tenantId = asTenantId(options.tenantId);
   const idleMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const absoluteMs = options.absoluteTimeoutMs ?? DEFAULT_ABSOLUTE_TIMEOUT_MS;
-  if (!Number.isInteger(idleMs) || idleMs < 1000 || !Number.isInteger(absoluteMs) || absoluteMs < idleMs) {
-    throw new TypeError('Session timeouts must be whole milliseconds, idle >= 1 s and absolute >= idle');
+  if (
+    !Number.isInteger(idleMs) ||
+    idleMs < 1000 ||
+    !Number.isInteger(absoluteMs) ||
+    absoluteMs < idleMs
+  ) {
+    throw new TypeError(
+      'Session timeouts must be whole milliseconds, idle >= 1 s and absolute >= idle',
+    );
   }
   const now = (): Date => new Date(clock.nowMs());
 
@@ -267,7 +286,9 @@ export async function createSignInService(options: SignInServiceOptions): Promis
       const sessionToken = `${SESSION_TOKEN_PREFIX}${randomBytes(SESSION_TOKEN_BYTES).toString('base64url')}`;
       const issuedAt = now();
       const absoluteExpiresAt = new Date(issuedAt.getTime() + absoluteMs);
-      const idleExpiresAt = new Date(Math.min(issuedAt.getTime() + idleMs, absoluteExpiresAt.getTime()));
+      const idleExpiresAt = new Date(
+        Math.min(issuedAt.getTime() + idleMs, absoluteExpiresAt.getTime()),
+      );
       const sessionId = randomUUID();
 
       // Rotation: the new session exists before the old one is revoked, so a failure in between

@@ -41,3 +41,21 @@ export {
   type SetupService,
   type SetupServiceOptions,
 } from './setup-service';
+export { ROLES, USER_MANAGEMENT_ROLES, isRole, type Role } from './roles';
+export {
+  UndeclaredAccessError,
+  declareRoute,
+  decideAccess,
+  type AccessDecision,
+  type DeclaredRoute,
+  type RouteAccess,
+  type RouteDeclaration,
+} from './route-access';
+export { ownerChangeAllowed } from './last-owner';
+export {
+  createUserManagement,
+  type ChangeRoleResult,
+  type CreateUserResult,
+  type UserManagementService,
+  type UserManagementStorage,
+} from './user-management';

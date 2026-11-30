@@ -10,7 +10,9 @@ const CSRF = 'a'.repeat(64);
 
 interface Stub {
   signInResult: SignInResult | Error;
-  authenticateResult: { status: 'ok'; userId: string; role: string; sessionId: string; csrfToken: string } | { status: 'invalid' };
+  authenticateResult:
+    | { status: 'ok'; userId: string; role: string; sessionId: string; csrfToken: string }
+    | { status: 'invalid' };
   signInInputs: SignInInput[];
   signOutCalls: string[];
 }
@@ -62,7 +64,13 @@ function freshStub(): Stub {
       csrfToken: CSRF,
       expiresAt: new Date('2026-11-04T10:30:00Z'),
     },
-    authenticateResult: { status: 'ok', userId: 'user-1', role: 'owner', sessionId: 's1', csrfToken: CSRF },
+    authenticateResult: {
+      status: 'ok',
+      userId: 'user-1',
+      role: 'owner',
+      sessionId: 's1',
+      csrfToken: CSRF,
+    },
     signInInputs: [],
     signOutCalls: [],
   };
@@ -98,9 +106,14 @@ describe('POST /v1/session (sign-in)', () => {
     const url = await start(() => stubService(stub));
     await fetch(url, {
       ...json({ email: 'owner@example.com', password: 'pw' }),
-      headers: { 'Content-Type': 'application/json', Cookie: `${SESSION_COOKIE}=gmss_old-token-value-0123456789` },
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: `${SESSION_COOKIE}=gmss_old-token-value-0123456789`,
+      },
     });
-    expect(stub.signInInputs[0]!.previousSessionToken?.reveal()).toBe('gmss_old-token-value-0123456789');
+    expect(stub.signInInputs[0]!.previousSessionToken?.reveal()).toBe(
+      'gmss_old-token-value-0123456789',
+    );
   });
 
   it('answers a wrong password the same way for every failure, with 401', async () => {

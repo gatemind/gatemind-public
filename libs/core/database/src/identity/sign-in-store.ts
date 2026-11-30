@@ -1,4 +1,9 @@
-import { type TenantContext, type TenantDb, TenantRepository, createTenantContext } from '@gatemind/tenancy';
+import {
+  type TenantContext,
+  type TenantDb,
+  TenantRepository,
+  createTenantContext,
+} from '@gatemind/tenancy';
 import { and, eq, isNull } from 'drizzle-orm';
 import { sessions } from '../schema/sessions';
 import { userCredentials } from '../schema/user-credentials';
@@ -102,7 +107,11 @@ export class SignInStore {
     return new SignInUserRepository(this.db, this.tenant).findPasswordAccount(email);
   }
 
-  async recordFailedSignIn(credentialId: string, failedSignIns: number, lockedUntil: Date | null): Promise<void> {
+  async recordFailedSignIn(
+    credentialId: string,
+    failedSignIns: number,
+    lockedUntil: Date | null,
+  ): Promise<void> {
     await new CredentialRepository(this.db, this.tenant).update(credentialId, {
       failedSignIns,
       lockedUntil,

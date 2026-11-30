@@ -85,3 +85,4 @@ export type {
   TableDescription,
 } from './schema-description';
 export { TENANT_COLUMN, type TenantRulesOptions, checkTenantRules } from './tenant-rules';
+export { UserManagementStore } from './identity/user-management-store';

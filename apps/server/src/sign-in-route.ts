@@ -80,7 +80,7 @@ export function clearedSessionCookie(): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
 }
 
-function sameText(a: string, b: string): boolean {
+export function sameText(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(left, right);
@@ -209,7 +209,12 @@ async function current(
   try {
     const result = await service.authenticate(new Secret(token));
     if (result.status === 'invalid') {
-      return send(response, 401, { error: 'unauthenticated' }, { 'Set-Cookie': clearedSessionCookie() });
+      return send(
+        response,
+        401,
+        { error: 'unauthenticated' },
+        { 'Set-Cookie': clearedSessionCookie() },
+      );
     }
     return send(response, 200, {
       userId: result.userId,
@@ -231,7 +236,12 @@ async function signOut(
   try {
     const session = await service.authenticate(new Secret(token));
     if (session.status === 'invalid') {
-      return send(response, 401, { error: 'unauthenticated' }, { 'Set-Cookie': clearedSessionCookie() });
+      return send(
+        response,
+        401,
+        { error: 'unauthenticated' },
+        { 'Set-Cookie': clearedSessionCookie() },
+      );
     }
     // CSRF check before anything changes: a request without the right token ends nothing.
     const presented = request.headers[CSRF_HEADER];

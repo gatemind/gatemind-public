@@ -224,10 +224,7 @@ describe('sign-in: audit without credentials (SEC-050)', () => {
     await signIn(h, EMAIL, 'wrong password value here');
     const token = tokenOf(await signIn(h)).reveal();
 
-    expect(h.audit.map((e) => e.action)).toEqual([
-      'auth.signin.failed',
-      'auth.signin.succeeded',
-    ]);
+    expect(h.audit.map((e) => e.action)).toEqual(['auth.signin.failed', 'auth.signin.succeeded']);
     const written = JSON.stringify(h.audit);
     expect(written).not.toContain(GOOD_PASSWORD);
     expect(written).not.toContain('wrong password value here');

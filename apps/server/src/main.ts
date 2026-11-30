@@ -1,9 +1,13 @@
+import { createPasswordHasher, createUserManagement } from '@gatemind/auth';
+import { DEFAULT_ORGANIZATION_ID, UserManagementStore } from '@gatemind/database';
 import { composeOss } from '@gatemind/composition';
 import { createEnvFileSecretStore, loadConfigOrExit } from '@gatemind/config';
 import { buildSignIn } from './sign-in-setup';
 import { createSignInRoute } from './sign-in-route';
 import { startFirstAdminSetup } from './first-admin-setup';
 import { createSetupRoute } from './setup-route';
+import { createUserManagementRoute } from './user-management-route';
+import { onlyDeclaredRoutes } from './route-table';
 import { startServer } from './server';
 import { describeStartupError } from './startup-error';
 
@@ -47,6 +51,18 @@ async function main(): Promise<void> {
   const signInRoute = createSignInRoute(() => signIn);
   const setupRoute = createSetupRoute(setup.service);
 
+  // Story 1.11: user management runs on the same database and audit trail as sign-in.
+  const userManagement = createUserManagement({
+    tenantId: DEFAULT_ORGANIZATION_ID,
+    storage: new UserManagementStore(runtime.db, DEFAULT_ORGANIZATION_ID),
+    passwordHasher: createPasswordHasher(),
+    audit: runtime.audit,
+  });
+  const userRoute = createUserManagementRoute({
+    signIn: () => signIn,
+    users: () => userManagement,
+  });
+
   let running: Awaited<ReturnType<typeof startServer>>;
   try {
     running = await startServer({
@@ -55,8 +71,12 @@ async function main(): Promise<void> {
       shutdownGraceMs: config.shutdownGraceMs,
       exit: (code) => process.exit(code),
       log: say,
-      routes: (request, response) =>
-        signInRoute(request, response) || setupRoute(request, response),
+      routes: onlyDeclaredRoutes(
+        (request, response) =>
+          signInRoute(request, response) ||
+          setupRoute(request, response) ||
+          userRoute(request, response),
+      ),
     });
   } catch (error) {
     await runtime.close();
