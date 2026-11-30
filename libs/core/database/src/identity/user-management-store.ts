@@ -37,6 +37,31 @@ export class UserManagementStore {
     private readonly tenantId: string,
   ) {}
 
+  /**
+   * Story 1.13, gap G2: the users of this tenant, oldest first. Scoped by `tenant_id` (ARC-022).
+   * Selects only id, e-mail, role and creation time; credentials are never read.
+   */
+  async listUsers(): Promise<
+    {
+      readonly id: string;
+      readonly email: string;
+      readonly role: StoredRole;
+      readonly createdAt: Date;
+    }[]
+  > {
+    const rows = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        role: users.role,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .where(eq(users.tenantId, this.tenantId))
+      .orderBy(users.createdAt, users.id);
+    return rows.map((row) => ({ ...row, role: row.role as StoredRole }));
+  }
+
   /** Returns `false` when the e-mail address already exists in this tenant. */
   async createUserWithCredential(row: {
     readonly id: string;

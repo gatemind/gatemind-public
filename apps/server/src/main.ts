@@ -7,7 +7,9 @@ import { buildSignIn } from './sign-in-setup';
 import { buildTotp } from './totp-setup';
 import { createSignInRoute } from './sign-in-route';
 import { startFirstAdminSetup } from './first-admin-setup';
+import { resolveDashboardDir } from './dashboard-dir';
 import { createSetupRoute } from './setup-route';
+import { createStaticRoute } from './static-route';
 import { createUserManagementRoute } from './user-management-route';
 import { onlyDeclaredRoutes } from './route-table';
 import { startServer } from './server';
@@ -70,6 +72,20 @@ async function main(): Promise<void> {
 
   const accountRoute = createAccountSecurityRoute({ signIn: () => signIn, totp: () => totp });
 
+  // Story 1.13, decision D1 (Option A): the same server also serves the built dashboard, on one
+  // origin, with strict security headers. Without a build it serves only the API.
+  const dashboardDir = resolveDashboardDir(import.meta.url);
+  const dashboardRoute =
+    dashboardDir === undefined ? undefined : createStaticRoute({ rootDir: dashboardDir });
+  if (dashboardRoute === undefined) say('No dashboard build found: only the API is served.');
+  const apiRoutes = onlyDeclaredRoutes(
+    (request, response) =>
+      signInRoute(request, response) ||
+      setupRoute(request, response) ||
+      userRoute(request, response) ||
+      accountRoute(request, response),
+  );
+
   let running: Awaited<ReturnType<typeof startServer>>;
   try {
     running = await startServer({
@@ -78,13 +94,10 @@ async function main(): Promise<void> {
       shutdownGraceMs: config.shutdownGraceMs,
       exit: (code) => process.exit(code),
       log: say,
-      routes: onlyDeclaredRoutes(
-        (request, response) =>
-          signInRoute(request, response) ||
-          setupRoute(request, response) ||
-          userRoute(request, response) ||
-          accountRoute(request, response),
-      ),
+      // The API goes first, so a declared route is never shadowed. The dashboard takes the rest,
+      // except `/v1` and the health paths, which it refuses itself.
+      routes: (request, response) =>
+        apiRoutes(request, response) || dashboardRoute?.(request, response) === true,
     });
   } catch (error) {
     await runtime.close();

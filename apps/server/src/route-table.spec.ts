@@ -1,6 +1,6 @@
 import { declareRoute, UndeclaredAccessError } from '@gatemind/auth';
 import { describe, expect, it, vi } from 'vitest';
-import { FIRST_ADMIN_PATH } from './setup-route';
+import { FIRST_ADMIN_PATH, SETUP_STATUS_PATH } from './setup-route';
 import {
   ACCOUNT_PREFIX,
   ACCOUNT_ROUTES,
@@ -39,6 +39,7 @@ describe('route access declarations (AC3, build check)', () => {
     for (const path of [
       SESSION_PATH,
       FIRST_ADMIN_PATH,
+      SETUP_STATUS_PATH,
       USERS_PATH,
       USER_ROLE_PATH,
       USER_PATH,
@@ -53,11 +54,13 @@ describe('route access declarations (AC3, build check)', () => {
     }
   });
 
-  it('makes only the sign-in and first-Admin setup routes public', () => {
+  it('makes only the sign-in, first-Admin setup and setup-status routes public', () => {
     const publicRoutes = ROUTE_TABLE.filter((route) => route.access.kind === 'public')
       .map((route) => `${route.method} ${route.path}`)
       .sort();
-    expect(publicRoutes).toEqual([`POST ${FIRST_ADMIN_PATH}`, `POST ${SESSION_PATH}`].sort());
+    expect(publicRoutes).toEqual(
+      [`POST ${FIRST_ADMIN_PATH}`, `GET ${SETUP_STATUS_PATH}`, `POST ${SESSION_PATH}`].sort(),
+    );
   });
 
   it('limits user management to Owners and Admins', () => {
@@ -65,6 +68,14 @@ describe('route access declarations (AC3, build check)', () => {
     expect(userRoutes.length).toBeGreaterThan(0);
     for (const route of userRoutes) {
       expect(route.access).toEqual({ kind: 'roles', roles: ['owner', 'admin'] });
+    }
+  });
+
+  it('declares the read-only user list for Owners and Admins only (Story 1.13)', () => {
+    const found = matchRoute(ROUTE_TABLE, 'GET', USERS_PATH);
+    expect(found?.kind).toBe('match');
+    if (found?.kind === 'match') {
+      expect(found.match.route.access).toEqual({ kind: 'roles', roles: ['owner', 'admin'] });
     }
   });
 

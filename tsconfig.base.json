@@ -25,7 +25,8 @@
       "@gatemind/audit": ["./libs/core/audit/src/index.ts"],
       "@gatemind/redis-store": ["./libs/core/redis-store/src/index.ts"],
       "@gatemind/composition": ["./libs/core/composition/src/index.ts"],
-      "@gatemind/health": ["./libs/core/health/src/index.ts"]
+      "@gatemind/health": ["./libs/core/health/src/index.ts"],
+      "@gatemind/ui": ["./libs/core/ui/src/index.ts"]
     }
   }
 }

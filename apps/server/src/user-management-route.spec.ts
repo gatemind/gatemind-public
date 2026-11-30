@@ -40,6 +40,9 @@ function session(role: 'owner' | 'admin' | 'member'): AuthenticateResult {
 
 function usersStub(overrides: Partial<UserManagementService> = {}) {
   const service: UserManagementService = {
+    async listUsers() {
+      return { status: 'ok', users: [] };
+    },
     async createUser(): Promise<CreateUserResult> {
       return {
         status: 'created',
@@ -213,14 +216,120 @@ describe('user-management routes (Story 1.11, AC2)', () => {
 
   it('answers 405 with the allowed methods for a known path', async () => {
     const base = await start({ signIn: signInStub(session('owner')), users: usersStub() });
-    const response = await fetch(`${base}/v1/users`, { method: 'GET', headers: authed() });
+    const response = await fetch(`${base}/v1/users`, { method: 'PATCH', headers: authed() });
     expect(response.status).toBe(405);
-    expect(response.headers.get('allow')).toBe('POST');
+    expect(response.headers.get('allow')).toBe('GET, POST');
   });
 
   it('leaves paths it does not own to the next handler', async () => {
     const base = await start({ signIn: signInStub(session('owner')), users: usersStub() });
     const response = await fetch(`${base}/v1/session`, { method: 'GET', headers: authed() });
     expect(response.status).toBe(404);
+  });
+});
+
+/**
+ * Story 1.13, gap G2: the users screen needs to know who exists. A read-only list for Owners and
+ * Admins. A read changes nothing, so it needs no CSRF token and no body, like `GET /v1/session`.
+ */
+describe('GET /v1/users (Story 1.13, FR-3, FR-17)', () => {
+  const COOKIE_ONLY = { Cookie: `${SESSION_COOKIE}=${TOKEN}` };
+  const summary = {
+    id: 'u-1',
+    email: 'one@example.com',
+    role: 'owner' as const,
+    createdAt: new Date('2026-11-04T10:00:00.000Z'),
+  };
+
+  it('lets an Owner and an Admin read the list, with the time as an ISO string', async () => {
+    for (const role of ['owner', 'admin'] as const) {
+      const listUsers = vi.fn(async () => ({ status: 'ok' as const, users: [summary] }));
+      const base = await start({
+        signIn: signInStub(session(role)),
+        users: usersStub({ listUsers }),
+      });
+      const response = await fetch(`${base}/v1/users`, { headers: COOKIE_ONLY });
+      expect(response.status, role).toBe(200);
+      expect(await response.json()).toEqual({
+        users: [
+          {
+            id: 'u-1',
+            email: 'one@example.com',
+            role: 'owner',
+            createdAt: '2026-11-04T10:00:00.000Z',
+          },
+        ],
+      });
+      expect(listUsers).toHaveBeenCalledWith({ actorRole: role });
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
+  });
+
+  it('needs no CSRF token and no body, because a read changes nothing', async () => {
+    const base = await start({ signIn: signInStub(session('owner')), users: usersStub() });
+    const response = await fetch(`${base}/v1/users`, { headers: COOKIE_ONLY });
+    expect(response.status).toBe(200);
+  });
+
+  it('answers 401 and does not call the service without a session', async () => {
+    const users = usersStub({ listUsers: vi.fn() });
+    const base = await start({ signIn: signInStub({ status: 'invalid' }), users });
+    const response = await fetch(`${base}/v1/users`);
+    expect(response.status).toBe(401);
+    expect(users.listUsers).not.toHaveBeenCalled();
+  });
+
+  it('answers 401 and clears the cookie for a session that is no longer valid', async () => {
+    const users = usersStub({ listUsers: vi.fn() });
+    const base = await start({ signIn: signInStub({ status: 'invalid' }), users });
+    const response = await fetch(`${base}/v1/users`, { headers: COOKIE_ONLY });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect(users.listUsers).not.toHaveBeenCalled();
+  });
+
+  it('denies a Member on the server, even with a valid session', async () => {
+    const users = usersStub({ listUsers: vi.fn() });
+    const base = await start({ signIn: signInStub(session('member')), users });
+    const response = await fetch(`${base}/v1/users`, { headers: COOKIE_ONLY });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'forbidden' });
+    expect(users.listUsers).not.toHaveBeenCalled();
+  });
+
+  it('refuses a cross-site origin before anything else', async () => {
+    const users = usersStub({ listUsers: vi.fn() });
+    const base = await start({ signIn: signInStub(session('owner')), users });
+    const response = await fetch(`${base}/v1/users`, {
+      headers: { ...COOKIE_ONLY, Origin: 'https://evil.example' },
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'origin_mismatch' });
+    expect(users.listUsers).not.toHaveBeenCalled();
+  });
+
+  it('fails with 503 when the store fails, and never sends the error text', async () => {
+    const base = await start({
+      signIn: signInStub(session('owner')),
+      users: usersStub({
+        listUsers: async () => {
+          throw new Error('db password=hunter2 host=10.0.0.5');
+        },
+      }),
+    });
+    const response = await fetch(`${base}/v1/users`, { headers: COOKIE_ONLY });
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('5');
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: 'unavailable' });
+    expect(text).not.toContain('hunter2');
+  });
+
+  it('sends no-store and nosniff, because the list holds personal data', async () => {
+    const base = await start({ signIn: signInStub(session('owner')), users: usersStub() });
+    const response = await fetch(`${base}/v1/users`, { headers: COOKIE_ONLY });
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 });

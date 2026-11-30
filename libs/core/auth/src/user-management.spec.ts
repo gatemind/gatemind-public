@@ -17,7 +17,16 @@ interface Stored {
 function harness(seed: Stored[] = []) {
   const users = new Map(seed.map((u) => [u.id, { ...u }]));
   const audit: AuditEvent[] = [];
+  let listCalls = 0;
   const storage: UserManagementStorage = {
+    async listUsers() {
+      listCalls += 1;
+      // Deliberately hands back the stored password hash too: the service must not pass it on.
+      return [...users.values()].map((u, index) => ({
+        ...u,
+        createdAt: new Date(Date.UTC(2026, 10, 1 + index)),
+      }));
+    },
     async createUserWithCredential(row) {
       if ([...users.values()].some((u) => u.email === row.email)) return false;
       users.set(row.id, { ...row });
@@ -50,7 +59,7 @@ function harness(seed: Stored[] = []) {
     passwordHasher: fast,
     audit: auditSink,
   });
-  return { users, audit, service };
+  return { users, audit, service, listCalls: () => listCalls };
 }
 
 const OWNER = {
@@ -71,6 +80,39 @@ const MEMBER = {
   role: 'member' as const,
   passwordHash: 'x',
 };
+
+describe('listing users (Story 1.13, gap G2)', () => {
+  it.each(['owner', 'admin'] as const)('lets an %s list the users of the tenant', async (role) => {
+    const { service } = harness([OWNER, ADMIN, MEMBER]);
+    const result = await service.listUsers({ actorRole: role });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    expect(result.users.map((u) => u.id)).toEqual([OWNER.id, ADMIN.id, MEMBER.id]);
+    expect(result.users.map((u) => u.role)).toEqual(['owner', 'admin', 'member']);
+    expect(result.users[0]?.email).toBe('owner@example.com');
+    expect(result.users[0]?.createdAt).toBeInstanceOf(Date);
+  });
+
+  it('denies a Member and never reads the store for them', async () => {
+    const { service, listCalls } = harness([OWNER, MEMBER]);
+    expect(await service.listUsers({ actorRole: 'member' })).toEqual({ status: 'forbidden' });
+    expect(listCalls()).toBe(0);
+  });
+
+  it('returns only id, e-mail, role and creation time, never a password hash', async () => {
+    const { service } = harness([{ ...OWNER, passwordHash: 'argon2-secret-hash' }]);
+    const result = await service.listUsers({ actorRole: 'owner' });
+    if (result.status !== 'ok') throw new Error('expected ok');
+    expect(Object.keys(result.users[0]!).sort()).toEqual(['createdAt', 'email', 'id', 'role']);
+    expect(JSON.stringify(result)).not.toContain('argon2-secret-hash');
+  });
+
+  it('writes no audit entry for a read-only list', async () => {
+    const { service, audit } = harness([OWNER]);
+    await service.listUsers({ actorRole: 'owner' });
+    expect(audit).toHaveLength(0);
+  });
+});
 
 describe('creating users (Story 1.11)', () => {
   it('denies a Member on the user-management path', async () => {

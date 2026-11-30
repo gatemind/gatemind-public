@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { type DeclaredRoute, type Role, declareRoute } from '@gatemind/auth';
-import { FIRST_ADMIN_PATH } from './setup-route';
+import { FIRST_ADMIN_PATH, SETUP_STATUS_PATH } from './setup-route';
 import { SESSION_PATH } from './sign-in-route';
 
 /** The user-management endpoints (Story 1.11). Owners and Admins act; Members are denied. */
@@ -38,6 +38,14 @@ export const ROUTE_TABLE: readonly DeclaredRoute[] = [
     access: { kind: 'roles', roles: ANY_SIGNED_IN },
   }),
   declareRoute({ method: 'POST', path: FIRST_ADMIN_PATH, access: { kind: 'public' } }),
+  // Story 1.13: a public, read-only boolean the dashboard needs before anyone can sign in.
+  declareRoute({ method: 'GET', path: SETUP_STATUS_PATH, access: { kind: 'public' } }),
+  // Story 1.13, gap G2: the users screen lists who exists. Owners and Admins only.
+  declareRoute({
+    method: 'GET',
+    path: USERS_PATH,
+    access: { kind: 'roles', roles: MANAGE_USERS },
+  }),
   declareRoute({
     method: 'POST',
     path: USERS_PATH,

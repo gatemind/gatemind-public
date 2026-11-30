@@ -130,3 +130,76 @@ describe('UserManagementStore on MySQL (Story 1.11, AC4)', () => {
     expect(outcome).toEqual({ status: 'not_found' });
   });
 });
+
+/**
+ * Story 1.13, gap G2: listing the users of one tenant. The read is scoped by `tenant_id`, so
+ * another tenant's users never appear (ARC-022, NFR2), and it returns only what the screen needs.
+ */
+describe('UserManagementStore.listUsers on MySQL (Story 1.13, NFR2)', () => {
+  const OTHER_TENANT = 'list-users-other-tenant';
+
+  async function removeOtherTenant(): Promise<void> {
+    await migrator.query('DELETE FROM user_credentials WHERE tenant_id = ?', [OTHER_TENANT]);
+    await migrator.query('DELETE FROM users WHERE tenant_id = ?', [OTHER_TENANT]);
+    await migrator.query('DELETE FROM organizations WHERE id = ?', [OTHER_TENANT]);
+  }
+
+  beforeEach(async () => {
+    await wipeIdentity();
+    await removeOtherTenant();
+  });
+  afterAll(removeOtherTenant);
+
+  it('returns an empty list when the tenant has no users', async () => {
+    expect(await newStore().listUsers()).toEqual([]);
+  });
+
+  it('lists id, e-mail, role and creation time, oldest first, and nothing secret', async () => {
+    const first = randomUUID();
+    const second = randomUUID();
+    await seed(first, 'owner');
+    await migrator.query('UPDATE users SET created_at = ? WHERE id = ?', [
+      '2026-11-01 10:00:00.000',
+      first,
+    ]);
+    await seed(second, 'member');
+    await migrator.query('UPDATE users SET created_at = ? WHERE id = ?', [
+      '2026-11-02 10:00:00.000',
+      second,
+    ]);
+
+    const list = await newStore().listUsers();
+
+    expect(list.map((u) => u.id)).toEqual([first, second]);
+    expect(list.map((u) => u.role)).toEqual(['owner', 'member']);
+    expect(list[0]?.email).toBe(`${first}@example.com`);
+    expect(list[0]?.createdAt).toBeInstanceOf(Date);
+    for (const user of list) {
+      expect(Object.keys(user).sort()).toEqual(['createdAt', 'email', 'id', 'role']);
+    }
+    expect(JSON.stringify(list)).not.toContain(PASSWORD_HASH);
+  });
+
+  it("never returns another tenant's users, in either direction", async () => {
+    await migrator.query('INSERT INTO organizations (id, name, region) VALUES (?, ?, ?)', [
+      OTHER_TENANT,
+      'Other',
+      'local',
+    ]);
+    const mine = randomUUID();
+    const theirs = randomUUID();
+    await seed(mine, 'admin');
+    const otherStore = new UserManagementStore(app.db, OTHER_TENANT);
+    expect(
+      await otherStore.createUserWithCredential({
+        id: theirs,
+        email: `${theirs}@other.test`,
+        role: 'owner',
+        passwordHash: PASSWORD_HASH,
+      }),
+    ).toBe(true);
+
+    expect((await newStore().listUsers()).map((u) => u.id)).toEqual([mine]);
+    expect((await otherStore.listUsers()).map((u) => u.id)).toEqual([theirs]);
+  });
+});

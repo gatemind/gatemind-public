@@ -6,7 +6,7 @@ import type {
   SetupService,
 } from '@gatemind/auth';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FIRST_ADMIN_PATH, createSetupRoute } from './setup-route';
+import { FIRST_ADMIN_PATH, SETUP_STATUS_PATH, createSetupRoute } from './setup-route';
 
 const SECRET_TOKEN = 'gms_secret-token-value-that-must-not-leak';
 const SECRET_PASSWORD = 'a-very-secret-password-123';
@@ -16,10 +16,19 @@ let baseUrl: string;
 let nextResult: CompleteFirstAdminResult;
 let received: CompleteFirstAdminInput[];
 let notReady: boolean;
+let setupRequired: boolean;
+let statusReadFails: boolean;
+let statusReads: number;
 
 function fakeService(): SetupService {
   return {
-    isSetupRequired: async () => true,
+    isSetupRequired: async () => {
+      statusReads += 1;
+      // The message imitates a store error that carries a secret and an address: it must never
+      // reach a client.
+      if (statusReadFails) throw new Error('db password=hunter2 host=10.0.0.5');
+      return setupRequired;
+    },
     issueToken: async () => ({ status: 'not_required' }),
     completeFirstAdmin: async (input) => {
       received.push(input);
@@ -32,6 +41,9 @@ beforeEach(async () => {
   nextResult = { status: 'created', userId: 'u-1' };
   received = [];
   notReady = false;
+  setupRequired = true;
+  statusReadFails = false;
+  statusReads = 0;
   const route = createSetupRoute(() => (notReady ? undefined : fakeService()));
   server = createServer((request, response) => {
     if (!route(request, response)) {
@@ -142,5 +154,85 @@ describe('POST /v1/setup/first-admin (FR-2, SEC-080)', () => {
     const response = await fetch(`${baseUrl}/v1/something-else`);
     expect(response.status).toBe(404);
     expect(received).toHaveLength(0);
+  });
+});
+
+/**
+ * Story 1.13, gap G1: the dashboard asks, before anyone signs in, whether it must show the
+ * setup form. The answer is one boolean and nothing else.
+ */
+describe('GET /v1/setup/status (Story 1.13, FR-17 first-run)', () => {
+  const getStatus = (init: RequestInit = {}) => fetch(`${baseUrl}${SETUP_STATUS_PATH}`, init);
+
+  it('says setup is required while no Admin exists', async () => {
+    setupRequired = true;
+    const response = await getStatus();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ setupRequired: true });
+  });
+
+  it('says setup is no longer required once an Admin exists', async () => {
+    setupRequired = false;
+    const response = await getStatus();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ setupRequired: false });
+  });
+
+  it('reveals nothing beyond the one boolean', async () => {
+    for (const value of [true, false]) {
+      setupRequired = value;
+      const body = (await (await getStatus()).json()) as Record<string, unknown>;
+      expect(Object.keys(body)).toEqual(['setupRequired']);
+      expect(typeof body.setupRequired).toBe('boolean');
+    }
+  });
+
+  it('never calls the service to create an Admin or issue a token', async () => {
+    await getStatus();
+    expect(received).toHaveLength(0);
+    expect(statusReads).toBe(1);
+  });
+
+  it('answers 503 with Retry-After while the database is not reachable, and reads nothing', async () => {
+    notReady = true;
+    const response = await getStatus();
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('5');
+    expect(await response.json()).toEqual({ error: 'unavailable' });
+    expect(statusReads).toBe(0);
+  });
+
+  it('fails closed with 503 when the read fails, and never sends the error text', async () => {
+    statusReadFails = true;
+    const response = await getStatus();
+    expect(response.status).toBe(503);
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: 'unavailable' });
+    expect(text).not.toContain('hunter2');
+    expect(text).not.toContain('10.0.0.5');
+  });
+
+  it('answers 405 with Allow: GET for any other method, without reading', async () => {
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      const response = await getStatus({ method });
+      expect(response.status, method).toBe(405);
+      expect(response.headers.get('allow'), method).toBe('GET');
+    }
+    expect(statusReads).toBe(0);
+  });
+
+  it('sends no-store and nosniff headers, so no cache keeps a stale "setup required"', async () => {
+    for (const value of [true, false]) {
+      setupRequired = value;
+      const response = await getStatus();
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    }
+  });
+
+  it('keeps the first-Admin POST route unchanged', async () => {
+    const response = await post(validBody);
+    expect(response.status).toBe(201);
+    expect(received).toHaveLength(1);
   });
 });

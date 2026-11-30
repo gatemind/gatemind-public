@@ -139,15 +139,20 @@ async function handle(
   }
 
   // State-changing routes: the CSRF token must match this session before anything else is read.
-  const presented = request.headers[CSRF_HEADER];
-  if (typeof presented !== 'string' || !sameText(presented, session.csrfToken)) {
-    return send(response, 403, { error: 'csrf_failed' });
+  // A read (GET) changes nothing, so it needs no token, like `GET /v1/session`.
+  if (route.method !== 'GET') {
+    const presented = request.headers[CSRF_HEADER];
+    if (typeof presented !== 'string' || !sameText(presented, session.csrfToken)) {
+      return send(response, 403, { error: 'csrf_failed' });
+    }
   }
 
   if (!isRole(session.role)) return send(response, 403, { error: 'forbidden' });
   const actor: { readonly role: Role } = { role: session.role };
   const decision = decideAccess(route, actor);
   if (!decision.allowed) return send(response, 403, { error: 'forbidden' });
+
+  if (route.method === 'GET') return listUsers(response, session.role, users);
 
   if (route.method === 'DELETE') {
     return dispatch(
@@ -181,6 +186,29 @@ async function handle(
     body,
     users,
   );
+}
+
+/** Story 1.13, gap G2. Only id, e-mail, role and creation time leave the server. */
+async function listUsers(
+  response: ServerResponse,
+  role: Role,
+  users: UserManagementService,
+): Promise<void> {
+  try {
+    const result = await users.listUsers({ actorRole: role });
+    if (result.status === 'forbidden') return send(response, 403, { error: 'forbidden' });
+    return send(response, 200, {
+      users: result.users.map((user) => ({
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        createdAt: user.createdAt.toISOString(),
+      })),
+    });
+  } catch {
+    // Never send the error text: it may come from the store.
+    return send(response, 503, { error: 'unavailable' }, { 'Retry-After': '5' });
+  }
 }
 
 async function dispatch(

@@ -1,0 +1,25 @@
+{
+  "name": "core-ui",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/core/ui/src",
+  "projectType": "library",
+  "tags": ["scope:frontend", "type:ui", "edition:core"],
+  "targets": {
+    "lint": {},
+    "typecheck": {
+      "options": {
+        "commands": [
+          "vue-tsc -p {projectRoot}/tsconfig.lib.json --noEmit",
+          "vue-tsc -p {projectRoot}/tsconfig.spec.json --noEmit"
+        ],
+        "parallel": false
+      }
+    },
+    "test": {},
+    "build": {
+      "dependsOn": [],
+      "outputs": [],
+      "options": { "command": "vue-tsc -p {projectRoot}/tsconfig.lib.json --noEmit" }
+    }
+  }
+}

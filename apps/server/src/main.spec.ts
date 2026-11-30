@@ -125,6 +125,44 @@ describe('the server process', () => {
     expect(app.output()).toContain('Shutdown complete.');
   });
 
+  /**
+   * Story 1.13, AC2, decision D1 (Option A): the running process serves the built dashboard with
+   * the strict headers, and still leaves every `/v1` path to the API. The `test` target depends on
+   * `dashboard:build`, so `dist/apps/dashboard` is fresh here.
+   */
+  it('serves the built dashboard with the security headers and keeps /v1 for the API', async () => {
+    const app = launch(await goodEnv());
+    await waitFor(() => app.output().includes('is listening on port'), 'the server to listen');
+
+    const page = await fetch(`http://127.0.0.1:${app.port}/`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(page.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect(page.headers.get('x-frame-options')).toBe('DENY');
+    expect(await page.text()).toContain('<div id="app">');
+
+    const reload = await fetch(`http://127.0.0.1:${app.port}/users`);
+    expect(reload.status).toBe(200);
+    expect(reload.headers.get('content-security-policy')).not.toBeNull();
+
+    // A real API route still answers as JSON, without the dashboard headers.
+    const status = await fetch(`http://127.0.0.1:${app.port}/v1/setup/status`);
+    expect(status.status).toBe(200);
+    expect(status.headers.get('content-type')).toContain('application/json');
+    expect(status.headers.get('content-security-policy')).toBeNull();
+
+    // An unknown API path is the server's own JSON 404, never the dashboard page.
+    const unknown = await fetch(`http://127.0.0.1:${app.port}/v1/does-not-exist`);
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: 'not_found' });
+
+    // The dashboard never takes the health paths.
+    expect((await get(app.port, '/livez')).body).toBe('{"status":"alive"}');
+
+    app.child.kill('SIGTERM');
+    expect(await app.exited).toBe(0);
+  });
+
   it('also stops cleanly on SIGINT', async () => {
     const app = launch(await goodEnv());
     await waitFor(() => app.output().includes('is listening on port'), 'the server to listen');

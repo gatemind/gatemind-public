@@ -57,8 +57,10 @@ export {
   createUserManagement,
   type ChangeRoleResult,
   type CreateUserResult,
+  type ListUsersResult,
   type UserManagementService,
   type UserManagementStorage,
+  type UserSummary,
 } from './user-management';
 export { BACKUP_CODE_COUNT, generateBackupCode, normalizeBackupCode } from './backup-codes';
 export {

@@ -1,0 +1,25 @@
+{
+  "name": "dashboard",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/dashboard/src",
+  "projectType": "application",
+  "tags": ["scope:frontend", "type:app", "edition:core"],
+  "targets": {
+    "lint": {},
+    "typecheck": {
+      "options": {
+        "commands": [
+          "vue-tsc -p {projectRoot}/tsconfig.lib.json --noEmit",
+          "vue-tsc -p {projectRoot}/tsconfig.spec.json --noEmit"
+        ],
+        "parallel": false
+      }
+    },
+    "test": {},
+    "build": {
+      "options": {
+        "command": "vite build {projectRoot}"
+      }
+    }
+  }
+}

@@ -8,7 +8,7 @@
     "lint": {},
     "typecheck": {},
     "test": {
-      "dependsOn": ["core-composition:test"]
+      "dependsOn": ["core-composition:test", "dashboard:build"]
     },
     "build": {}
   }

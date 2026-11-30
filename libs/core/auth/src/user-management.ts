@@ -21,8 +21,25 @@ export type RoleChangeOutcome =
   | { readonly status: 'forbidden' }
   | { readonly status: 'last_owner' };
 
+/** What the users screen may show about one user. Never a hash, a secret or a token. */
+export interface UserSummary {
+  readonly id: string;
+  readonly email: string;
+  readonly role: Role;
+  readonly createdAt: Date;
+}
+
 /** What user management needs from storage. The implementation must be tenant-scoped. */
 export interface UserManagementStorage {
+  /** Lists the users of the tenant, oldest first. Read-only. */
+  listUsers(): Promise<
+    readonly {
+      readonly id: string;
+      readonly email: string;
+      readonly role: string;
+      readonly createdAt: Date;
+    }[]
+  >;
   /** Creates the user and its password credential together. Returns `false` when the e-mail is taken. */
   createUserWithCredential(row: {
     readonly id: string;
@@ -55,6 +72,10 @@ export type CreateUserResult =
   | { readonly status: 'invalid_role' }
   | { readonly status: 'email_taken' };
 
+export type ListUsersResult =
+  | { readonly status: 'ok'; readonly users: readonly UserSummary[] }
+  | { readonly status: 'forbidden' };
+
 export type ChangeRoleResult =
   | { readonly status: 'changed' }
   | { readonly status: 'forbidden' }
@@ -63,6 +84,8 @@ export type ChangeRoleResult =
   | { readonly status: 'last_owner' };
 
 export interface UserManagementService {
+  /** Story 1.13, gap G2. Owners and Admins only. A read-only list is not audited. */
+  listUsers(input: { actorRole: Role }): Promise<ListUsersResult>;
   createUser(input: {
     actorUserId: string;
     actorRole: Role;
@@ -124,6 +147,18 @@ export function createUserManagement(options: UserManagementOptions): UserManage
   }
 
   return {
+    async listUsers({ actorRole }) {
+      if (!USER_MANAGEMENT_ROLES.includes(actorRole)) return { status: 'forbidden' };
+      const rows = await storage.listUsers();
+      // Copy field by field: whatever else a storage row carries must never reach the caller.
+      const users: UserSummary[] = [];
+      for (const row of rows) {
+        if (!isRole(row.role)) continue;
+        users.push({ id: row.id, email: row.email, role: row.role, createdAt: row.createdAt });
+      }
+      return { status: 'ok', users };
+    },
+
     async createUser({ actorUserId, actorRole, email, role }) {
       if (!USER_MANAGEMENT_ROLES.includes(actorRole)) return { status: 'forbidden' };
       if (!isRole(role)) return { status: 'invalid_role' };

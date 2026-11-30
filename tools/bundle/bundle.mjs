@@ -6,7 +6,7 @@
 // versions come from package-lock.json and BullMQ keeps its own script files.
 // The migration folders are copied next to the bundle because the migration job reads them at run
 // time.
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -41,4 +41,11 @@ cpSync(resolve(root, 'libs/core/database/migrations'), resolve(outdir, 'migratio
 cpSync(resolve(root, 'libs/core/database/audit-migrations'), resolve(outdir, 'audit-migrations'), {
   recursive: true,
 });
+// Story 1.13: the dashboard sits next to server.mjs (the server looks in `./dashboard`). It is built
+// by `nx build dashboard`; the image build copies it from its own stage instead of from here.
+const dashboardBuild = resolve(root, 'dist', 'apps', 'dashboard');
+if (existsSync(resolve(dashboardBuild, 'index.html'))) {
+  cpSync(dashboardBuild, resolve(outdir, 'dashboard'), { recursive: true });
+  console.log('Dashboard copied to dist/bundle/dashboard.');
+}
 console.log('Bundle written to dist/bundle.');

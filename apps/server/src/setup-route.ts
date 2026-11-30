@@ -4,6 +4,11 @@ import { Secret } from '@gatemind/types';
 
 /** The one-time first-Admin endpoint (FR-2, SEC-080). */
 export const FIRST_ADMIN_PATH = '/v1/setup/first-admin';
+/**
+ * Tells the dashboard whether to show the setup form (Story 1.13, FR-17). Public and read-only:
+ * it answers one boolean and nothing else, so it reveals no e-mail, user count or token hint.
+ */
+export const SETUP_STATUS_PATH = '/v1/setup/status';
 /** A setup request is three short fields. Anything larger is refused before it is parsed. */
 const MAX_BODY_BYTES = 8 * 1024;
 
@@ -90,17 +95,46 @@ function parseBody(text: string): SetupBody | undefined {
 }
 
 /**
- * Returns a request handler for the first-Admin route. The route is only useful while setup is
- * required; once an Admin exists the service answers `already_set_up` for every request.
+ * Returns a request handler for the setup routes. The first-Admin route is only useful while setup
+ * is required; once an Admin exists the service answers `already_set_up` for every request. The
+ * status route lets the dashboard ask which of the two states the instance is in.
  */
 export function createSetupRoute(
   service: () => SetupService | undefined,
 ): (request: IncomingMessage, response: ServerResponse) => boolean {
   return (request, response) => {
-    if (request.url?.split('?')[0] !== FIRST_ADMIN_PATH) return false;
-    void handle(request, response, service);
-    return true;
+    const path = request.url?.split('?')[0];
+    if (path === FIRST_ADMIN_PATH) {
+      void handle(request, response, service);
+      return true;
+    }
+    if (path === SETUP_STATUS_PATH) {
+      void handleStatus(request, response, service);
+      return true;
+    }
+    return false;
   };
+}
+
+async function handleStatus(
+  request: IncomingMessage,
+  response: ServerResponse,
+  service: () => SetupService | undefined,
+): Promise<void> {
+  if (request.method !== 'GET') {
+    return send(response, 405, { error: 'method_not_allowed' }, { Allow: 'GET' });
+  }
+  const ready = service();
+  if (ready === undefined) {
+    // The database is not reachable yet: say so, never guess an answer (fails closed, SEC-022).
+    return send(response, 503, { error: 'unavailable' }, { 'Retry-After': '5' });
+  }
+  try {
+    send(response, 200, { setupRequired: await ready.isSetupRequired() });
+  } catch {
+    // Never send the error text: it may come from a store and must not reach a client.
+    send(response, 503, { error: 'unavailable' }, { 'Retry-After': '5' });
+  }
 }
 
 async function handle(
