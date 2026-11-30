@@ -98,6 +98,8 @@ function mediaTypeOf(request: IncomingMessage): string {
 interface SignInBody {
   readonly email: string;
   readonly password: string;
+  /** A TOTP code or backup code, sent on the second request when the account has TOTP. */
+  readonly code?: string;
 }
 
 function parseSignInBody(text: string): SignInBody | undefined {
@@ -108,9 +110,11 @@ function parseSignInBody(text: string): SignInBody | undefined {
     return undefined;
   }
   if (typeof value !== 'object' || value === null) return undefined;
-  const { email, password } = value as Record<string, unknown>;
+  const { email, password, code } = value as Record<string, unknown>;
   if (typeof email !== 'string' || typeof password !== 'string') return undefined;
-  return { email, password };
+  if (code === undefined || code === null) return { email, password };
+  if (typeof code !== 'string' || code.length > 64) return undefined;
+  return { email, password, code };
 }
 
 function respondToSignIn(response: ServerResponse, result: SignInResult): void {
@@ -128,6 +132,9 @@ function respondToSignIn(response: ServerResponse, result: SignInResult): void {
         },
         { 'Set-Cookie': sessionCookie(result.sessionToken.reveal()) },
       );
+    case 'totp_required':
+      // Only a correct password gets this answer. The client repeats the request with `code`.
+      return send(response, 401, { error: 'totp_required' });
     case 'invalid_credentials':
       // One answer for a wrong password, an unknown account and a malformed address.
       return send(response, 401, { error: 'invalid_credentials' });
@@ -189,6 +196,7 @@ async function signIn(
     const result = await service.signIn({
       email: body.email,
       password: new Secret(body.password),
+      ...(body.code === undefined ? {} : { code: new Secret(body.code) }),
       source: request.socket.remoteAddress ?? 'unknown',
       ...(previous === undefined ? {} : { previousSessionToken: new Secret(previous) }),
     });

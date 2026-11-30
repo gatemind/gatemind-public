@@ -4,6 +4,7 @@ import type { KeyedHasher } from '@gatemind/secrets';
 import { type EpochMs, Secret } from '@gatemind/types';
 import { describe, expect, it } from 'vitest';
 import { createPasswordHasher } from './password-hasher';
+import type { SecondFactorResult, SecondFactorVerifier } from './totp';
 import {
   type SignInStorage,
   type SignInResult,
@@ -35,12 +36,14 @@ interface Account {
   credentialId: string | null;
   failedSignIns: number;
   lockedUntil: Date | null;
+  totpActive?: boolean;
 }
 
 interface Row {
   id: string;
   userId: string;
   tokenHash: string;
+  createdAt: Date;
   lastSeenAt: Date;
   idleExpiresAt: Date;
   absoluteExpiresAt: Date;
@@ -58,6 +61,7 @@ interface Harness {
 
 async function harness(
   timeouts: { idleTimeoutMs?: number; absoluteTimeoutMs?: number } = {},
+  secondFactor?: SecondFactorVerifier,
 ): Promise<Harness> {
   const clock = {
     now: Date.parse('2026-11-04T10:00:00Z'),
@@ -91,6 +95,7 @@ async function harness(
         id: row.id,
         userId: row.userId,
         tokenHash: row.tokenHash,
+        createdAt: row.now,
         lastSeenAt: row.now,
         idleExpiresAt: row.idleExpiresAt,
         absoluteExpiresAt: row.absoluteExpiresAt,
@@ -117,6 +122,21 @@ async function harness(
     },
     async revokeSession(id, now) {
       const session = sessions.find((s) => s.id === id);
+      if (session === undefined || session.revokedAt !== null) return false;
+      session.revokedAt = now;
+      return true;
+    },
+    async listSessions(userId, now) {
+      return sessions.filter(
+        (s) =>
+          s.userId === userId &&
+          s.revokedAt === null &&
+          s.idleExpiresAt > now &&
+          s.absoluteExpiresAt > now,
+      );
+    },
+    async revokeSessionForUser(id, userId, now) {
+      const session = sessions.find((s) => s.id === id && s.userId === userId);
       if (session === undefined || session.revokedAt !== null) return false;
       session.revokedAt = now;
       return true;
@@ -150,6 +170,7 @@ async function harness(
     audit: auditSink,
     rateLimiter,
     clock,
+    ...(secondFactor === undefined ? {} : { secondFactor }),
     ...timeouts,
   });
 
@@ -423,5 +444,220 @@ describe('escalating account lockout (AC3)', () => {
     const lockedAnswer = await right(h);
     expect(unknown).toEqual({ status: 'invalid_credentials' });
     expect(lockedAnswer).toEqual(unknown);
+  });
+});
+
+/** A second-factor stub: accepts the codes in `valid`, once each, and records every call. */
+function factorStub(valid: Record<string, SecondFactorResult> = {}): {
+  readonly verifier: SecondFactorVerifier;
+  readonly calls: string[];
+} {
+  const calls: string[] = [];
+  const spent = new Set<string>();
+  return {
+    calls,
+    verifier: {
+      async verify(userId, code) {
+        calls.push(`${userId}:${code}`);
+        const result = valid[code];
+        if (result === undefined || spent.has(code)) return 'invalid';
+        spent.add(code);
+        return result;
+      },
+    },
+  };
+}
+
+describe('sign-in with TOTP (AC1, AC2, SEC-081)', () => {
+  async function withTotp(valid: Record<string, SecondFactorResult> = { '123456': 'totp' }) {
+    const stub = factorStub(valid);
+    const h = await harness({}, stub.verifier);
+    h.accounts.get(EMAIL)!.totpActive = true;
+    return { h, stub };
+  }
+  const withCode = (h: Harness, code?: string, password = GOOD_PASSWORD): Promise<SignInResult> =>
+    h.service.signIn({
+      email: EMAIL,
+      password: new Secret(password),
+      ...(code === undefined ? {} : { code: new Secret(code) }),
+      source: '203.0.113.7',
+    });
+
+  it('asks for a code after a right password, issues no session and does not count a failure', async () => {
+    const { h, stub } = await withTotp();
+    expect(await withCode(h)).toEqual({ status: 'totp_required' });
+    expect(h.sessions).toHaveLength(0);
+    expect(h.accounts.get(EMAIL)!.failedSignIns).toBe(0);
+    expect(stub.calls).toHaveLength(0);
+  });
+
+  it('never reveals that a wrong password or an unknown address has TOTP', async () => {
+    const { h } = await withTotp();
+    expect(await withCode(h, undefined, 'wrong password value here')).toEqual({
+      status: 'invalid_credentials',
+    });
+    expect(
+      await h.service.signIn({
+        email: 'nobody@example.com',
+        password: new Secret(GOOD_PASSWORD),
+        source: '203.0.113.7',
+      }),
+    ).toEqual({ status: 'invalid_credentials' });
+  });
+
+  it('signs in with a valid code', async () => {
+    const { h } = await withTotp();
+    const result = await withCode(h, '123456');
+    expect(result.status).toBe('signed_in');
+    expect(h.sessions).toHaveLength(1);
+  });
+
+  it('rejects a wrong code, creates no session and counts it toward the lockout', async () => {
+    const { h } = await withTotp();
+    expect(await withCode(h, '000000')).toEqual({ status: 'invalid_credentials' });
+    expect(h.sessions).toHaveLength(0);
+    expect(h.accounts.get(EMAIL)!.failedSignIns).toBe(1);
+    expect(h.audit.map((e) => e.action)).toContain('auth.signin.totp_failed');
+  });
+
+  it('rejects a replayed code: the second use of the same code fails', async () => {
+    const { h } = await withTotp();
+    expect((await withCode(h, '123456')).status).toBe('signed_in');
+    expect(await withCode(h, '123456')).toEqual({ status: 'invalid_credentials' });
+    expect(h.accounts.get(EMAIL)!.failedSignIns).toBe(1);
+  });
+
+  it('escalates to a lock after repeated wrong codes, even for a later right code', async () => {
+    const { h } = await withTotp();
+    for (let i = 0; i < SIGNIN_LOCKOUT.threshold; i++) await withCode(h, '000000');
+    expect(h.accounts.get(EMAIL)!.lockedUntil).not.toBeNull();
+    expect(await withCode(h, '123456')).toEqual({ status: 'invalid_credentials' });
+    expect(h.sessions).toHaveLength(0);
+  });
+
+  it('resets the failure counter after a successful second factor', async () => {
+    const { h } = await withTotp();
+    await withCode(h, '000000');
+    expect(h.accounts.get(EMAIL)!.failedSignIns).toBe(1);
+    expect((await withCode(h, '123456')).status).toBe('signed_in');
+    expect(h.accounts.get(EMAIL)!.failedSignIns).toBe(0);
+  });
+
+  it('accepts a backup code and audits that one was used', async () => {
+    const { h } = await withTotp({ 'abcde-fghjk': 'backup_code' });
+    expect((await withCode(h, 'abcde-fghjk')).status).toBe('signed_in');
+    expect(h.audit.map((e) => e.action)).toContain('auth.signin.backup_code_used');
+  });
+
+  it('refuses sign-in for a TOTP user when no second-factor verifier is configured (fail closed)', async () => {
+    const h = await harness();
+    h.accounts.get(EMAIL)!.totpActive = true;
+    expect(await withCode(h, '123456')).toEqual({ status: 'invalid_credentials' });
+    expect(h.sessions).toHaveLength(0);
+  });
+
+  it('does not ask for a code when the account has no TOTP', async () => {
+    const stub = factorStub();
+    const h = await harness({}, stub.verifier);
+    expect((await signIn(h)).status).toBe('signed_in');
+    expect(stub.calls).toHaveLength(0);
+  });
+
+  it('never writes the password, the code or a token into an audit entry (SEC-050)', async () => {
+    const { h } = await withTotp({ '123456': 'totp', 'abcde-fghjk': 'backup_code' });
+    await withCode(h, '000000');
+    await withCode(h, '123456');
+    const text = JSON.stringify(h.audit);
+    for (const secret of [GOOD_PASSWORD, '000000', '123456', 'abcde-fghjk']) {
+      expect(text).not.toContain(secret);
+    }
+  });
+});
+
+describe('sessions: list and revoke (AC3, AC4)', () => {
+  async function twoSessions() {
+    const h = await harness();
+    const first = tokenOf(await signIn(h));
+    h.clock.now += MINUTE;
+    const second = tokenOf(await signIn(h));
+    return { h, first, second };
+  }
+
+  it('lists only live sessions of the user, newest first, and marks the current one', async () => {
+    const { h } = await twoSessions();
+    const [newest, oldest] = await h.service.listSessions({
+      userId: 'user-1',
+      currentSessionId: h.sessions[1]!.id,
+    });
+    expect(newest!.id).toBe(h.sessions[1]!.id);
+    expect(newest!.current).toBe(true);
+    expect(oldest!.id).toBe(h.sessions[0]!.id);
+    expect(oldest!.current).toBe(false);
+  });
+
+  it("never lists another user's sessions", async () => {
+    const { h } = await twoSessions();
+    expect(await h.service.listSessions({ userId: 'user-2' })).toEqual([]);
+  });
+
+  it('does not list revoked or expired sessions', async () => {
+    const { h } = await twoSessions();
+    h.sessions[0]!.revokedAt = new Date(h.clock.now);
+    expect(await h.service.listSessions({ userId: 'user-1' })).toHaveLength(1);
+    h.clock.now += 365 * 24 * 60 * MINUTE;
+    expect(await h.service.listSessions({ userId: 'user-1' })).toHaveLength(0);
+  });
+
+  it('shows the earlier of the idle and absolute end as the expiry', async () => {
+    const h = await harness();
+    tokenOf(await signIn(h));
+    const row = h.sessions[0]!;
+    const [byIdle] = await h.service.listSessions({ userId: 'user-1' });
+    expect(byIdle!.expiresAt.getTime()).toBe(row.idleExpiresAt.getTime());
+
+    row.absoluteExpiresAt = new Date(row.idleExpiresAt.getTime() - MINUTE);
+    const [byAbsolute] = await h.service.listSessions({ userId: 'user-1' });
+    expect(byAbsolute!.expiresAt.getTime()).toBe(row.absoluteExpiresAt.getTime());
+  });
+
+  it("revokes one of the caller's sessions: its next request fails (AC3)", async () => {
+    const { h, first, second } = await twoSessions();
+    expect(
+      await h.service.revokeUserSession({ userId: 'user-1', sessionId: h.sessions[0]!.id }),
+    ).toBe('revoked');
+    expect((await h.service.authenticate(first)).status).toBe('invalid');
+    expect((await h.service.authenticate(second)).status).toBe('ok');
+  });
+
+  it("answers not_found for another user's session, an unknown id and an already revoked one", async () => {
+    const { h } = await twoSessions();
+    const id = h.sessions[0]!.id;
+    expect(await h.service.revokeUserSession({ userId: 'user-2', sessionId: id })).toBe(
+      'not_found',
+    );
+    expect(await h.service.revokeUserSession({ userId: 'user-1', sessionId: 'nope' })).toBe(
+      'not_found',
+    );
+    await h.service.revokeUserSession({ userId: 'user-1', sessionId: id });
+    expect(await h.service.revokeUserSession({ userId: 'user-1', sessionId: id })).toBe(
+      'not_found',
+    );
+    expect(h.sessions[0]!.revokedAt).not.toBeNull();
+  });
+
+  it('audits a revocation with the session id and no token (SEC-050)', async () => {
+    const { h, first } = await twoSessions();
+    const id = h.sessions[0]!.id;
+    await h.service.revokeUserSession({ userId: 'user-1', sessionId: id });
+    const entry = h.audit.find((e) => e.action === 'auth.session.revoked')!;
+    expect(entry.target).toBe(`session:${id}`);
+    expect(entry.actor).toBe('user:user-1');
+    expect(JSON.stringify(h.audit)).not.toContain(first.reveal());
+  });
+
+  it('does not audit a revocation that changed nothing', async () => {
+    const { h } = await twoSessions();
+    await h.service.revokeUserSession({ userId: 'user-2', sessionId: h.sessions[0]!.id });
+    expect(h.audit.some((e) => e.action === 'auth.session.revoked')).toBe(false);
   });
 });

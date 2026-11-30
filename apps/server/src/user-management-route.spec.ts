@@ -25,6 +25,12 @@ function signInStub(session: AuthenticateResult): SignInService {
     async signOut() {
       return true;
     },
+    async listSessions() {
+      return [];
+    },
+    async revokeUserSession() {
+      return 'not_found';
+    },
   };
 }
 

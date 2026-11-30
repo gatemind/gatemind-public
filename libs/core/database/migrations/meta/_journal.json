@@ -43,6 +43,13 @@
       "when": 1793900000000,
       "tag": "0005_sign_in_lockout",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1796072549718,
+      "tag": "0006_user_totp_and_backup_codes",
+      "breakpoints": true
     }
   ]
 }

@@ -20,8 +20,8 @@ let app: Database;
 const PASSWORD_HASH = '$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo';
 
 async function wipeIdentity(): Promise<void> {
-  // Child tables first: sessions and credentials reference users.
-  for (const table of ['sessions', 'user_credentials', 'users']) {
+  // Child tables first: sessions, TOTP and credentials reference users.
+  for (const table of ['sessions', 'user_backup_codes', 'user_totp', 'user_credentials', 'users']) {
     await migrator.query(`DELETE FROM ${table}`);
   }
 }

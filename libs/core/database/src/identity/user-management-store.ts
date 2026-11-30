@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { TenantDb } from '@gatemind/tenancy';
 import { sessions } from '../schema/sessions';
+import { userBackupCodes } from '../schema/user-backup-codes';
 import { userCredentials } from '../schema/user-credentials';
+import { userTotp } from '../schema/user-totp';
 import { users } from '../schema/users';
 
 /** The rule types from `@gatemind/auth`, repeated structurally so this package stays independent of it. */
@@ -96,6 +98,14 @@ export class UserManagementStore {
         await tx
           .delete(sessions)
           .where(and(eq(sessions.tenantId, this.tenantId), eq(sessions.userId, userId)));
+        await tx
+          .delete(userBackupCodes)
+          .where(
+            and(eq(userBackupCodes.tenantId, this.tenantId), eq(userBackupCodes.userId, userId)),
+          );
+        await tx
+          .delete(userTotp)
+          .where(and(eq(userTotp.tenantId, this.tenantId), eq(userTotp.userId, userId)));
         await tx
           .delete(userCredentials)
           .where(

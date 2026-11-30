@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Database, createDatabase } from '../connection';
 import { runCoreMigrations } from '../migrate';
 import { SessionRepository, SignInUserRepository } from '../identity/sign-in-store';
+import { BackupCodeRepository, TotpRepository } from '../identity/totp-store';
 import { NON_TENANT_TABLES, coreSchema } from '../schema';
 import {
   DEFAULT_ENVIRONMENT_ID,
@@ -41,6 +42,8 @@ async function wipeHierarchy(): Promise<void> {
   // Setup tokens reference organizations too, so they go before it (another suite leaves them).
   for (const table of [
     'sessions',
+    'user_backup_codes',
+    'user_totp',
     'user_credentials',
     'users',
     'setup_tokens',
@@ -197,7 +200,9 @@ describe('the organization is the only tenant boundary (ARC-024)', () => {
       'sessions',
       'setupTokens',
       'tenantKeys',
+      'userBackupCodes',
       'userCredentials',
+      'userTotp',
       'users',
       'workspaces',
     ]);
@@ -209,6 +214,8 @@ describe('the organization is the only tenant boundary (ARC-024)', () => {
       coreSchema.sessions,
       coreSchema.setupTokens,
       coreSchema.userCredentials,
+      coreSchema.userTotp,
+      coreSchema.userBackupCodes,
       coreSchema.users,
     ]) {
       expect(Object.keys(table)).toContain('tenantId');
@@ -296,6 +303,31 @@ describe('cross-tenant harness on the hierarchy repositories (ARC-022, NFR2)', (
       }),
       makePatch: (marker: string) => ({ tokenHash: marker }),
       markerOf: (row: unknown) => String((row as { tokenHash: string }).tokenHash),
+    },
+    {
+      // The TOTP secret envelope is mutable and short enough to carry the marker (Story 1.12).
+      name: 'user_totp',
+      repositoryFor: (id: string) => new TotpRepository(app.db, tenant(id)),
+      makeRow: (id: string, marker: string) => ({
+        id,
+        userId: 'user-fixture',
+        secretEnvelope: marker,
+        status: 'pending',
+      }),
+      makePatch: (marker: string) => ({ secretEnvelope: marker }),
+      markerOf: (row: unknown) => String((row as { secretEnvelope: string }).secretEnvelope),
+    },
+    {
+      // A backup code carries the marker in its hash column (Story 1.12).
+      name: 'user_backup_codes',
+      repositoryFor: (id: string) => new BackupCodeRepository(app.db, tenant(id)),
+      makeRow: (id: string, marker: string) => ({
+        id,
+        userId: 'user-fixture',
+        codeHash: marker,
+      }),
+      makePatch: (marker: string) => ({ codeHash: marker }),
+      markerOf: (row: unknown) => String((row as { codeHash: string }).codeHash),
     },
   ];
 

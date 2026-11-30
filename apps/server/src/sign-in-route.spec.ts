@@ -31,6 +31,12 @@ function stubService(stub: Stub): SignInService {
       stub.signOutCalls.push(token.reveal());
       return true;
     },
+    async listSessions() {
+      return [];
+    },
+    async revokeUserSession() {
+      return 'not_found';
+    },
   };
 }
 
@@ -124,6 +130,39 @@ describe('POST /v1/session (sign-in)', () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: 'invalid_credentials' });
     expect(response.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('asks for a code with 401 totp_required, and sets no cookie (Story 1.12)', async () => {
+    const stub = freshStub();
+    stub.signInResult = { status: 'totp_required' };
+    const url = await start(() => stubService(stub));
+    const response = await fetch(url, json({ email: 'x@example.com', password: 'pw' }));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'totp_required' });
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(stub.signInInputs[0]!.code).toBeUndefined();
+  });
+
+  it('passes the second-factor code to the service as a Secret', async () => {
+    const stub = freshStub();
+    const url = await start(() => stubService(stub));
+    const response = await fetch(
+      url,
+      json({ email: 'x@example.com', password: 'pw', code: '123 456' }),
+    );
+    expect(response.status).toBe(200);
+    expect(stub.signInInputs[0]!.code).toBeInstanceOf(Secret);
+    expect(stub.signInInputs[0]!.code!.reveal()).toBe('123 456');
+  });
+
+  it('refuses a code that is not a string or is far too long, before the service runs', async () => {
+    const stub = freshStub();
+    const url = await start(() => stubService(stub));
+    for (const code of [123456, ['1'], { a: 1 }, 'x'.repeat(65)]) {
+      const response = await fetch(url, json({ email: 'x@example.com', password: 'pw', code }));
+      expect(response.status).toBe(400);
+    }
+    expect(stub.signInInputs).toHaveLength(0);
   });
 
   it('answers a rate limit with 429 and Retry-After in seconds', async () => {

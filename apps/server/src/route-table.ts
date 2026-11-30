@@ -8,6 +8,15 @@ export const USERS_PATH = '/v1/users';
 export const USER_ROLE_PATH = '/v1/users/:id/role';
 export const USER_PATH = '/v1/users/:id';
 
+/** The caller's own account security: TOTP and sessions (Story 1.12). Any signed-in role. */
+export const TOTP_PATH = '/v1/account/totp';
+export const TOTP_CONFIRM_PATH = '/v1/account/totp/confirm';
+export const TOTP_DISABLE_PATH = '/v1/account/totp/disable';
+export const BACKUP_CODES_PATH = '/v1/account/totp/backup-codes';
+export const ACCOUNT_SESSIONS_PATH = '/v1/account/sessions';
+export const ACCOUNT_SESSION_PATH = '/v1/account/sessions/:id';
+export const ACCOUNT_PREFIX = '/v1/account/';
+
 const MANAGE_USERS: readonly Role[] = ['owner', 'admin'];
 const ANY_SIGNED_IN: readonly Role[] = ['owner', 'admin', 'member'];
 
@@ -44,11 +53,47 @@ export const ROUTE_TABLE: readonly DeclaredRoute[] = [
     path: USER_PATH,
     access: { kind: 'roles', roles: MANAGE_USERS },
   }),
+  declareRoute({ method: 'GET', path: TOTP_PATH, access: { kind: 'roles', roles: ANY_SIGNED_IN } }),
+  declareRoute({
+    method: 'POST',
+    path: TOTP_PATH,
+    access: { kind: 'roles', roles: ANY_SIGNED_IN },
+  }),
+  declareRoute({
+    method: 'POST',
+    path: TOTP_CONFIRM_PATH,
+    access: { kind: 'roles', roles: ANY_SIGNED_IN },
+  }),
+  declareRoute({
+    method: 'POST',
+    path: TOTP_DISABLE_PATH,
+    access: { kind: 'roles', roles: ANY_SIGNED_IN },
+  }),
+  declareRoute({
+    method: 'POST',
+    path: BACKUP_CODES_PATH,
+    access: { kind: 'roles', roles: ANY_SIGNED_IN },
+  }),
+  declareRoute({
+    method: 'GET',
+    path: ACCOUNT_SESSIONS_PATH,
+    access: { kind: 'roles', roles: ANY_SIGNED_IN },
+  }),
+  declareRoute({
+    method: 'DELETE',
+    path: ACCOUNT_SESSION_PATH,
+    access: { kind: 'roles', roles: ANY_SIGNED_IN },
+  }),
 ];
 
 /** The routes this module answers. Sign-in and setup paths keep their own handlers. */
 export const USER_ROUTES: readonly DeclaredRoute[] = ROUTE_TABLE.filter((route) =>
   route.path.startsWith(`${USERS_PATH}`),
+);
+
+/** The account-security routes (Story 1.12). */
+export const ACCOUNT_ROUTES: readonly DeclaredRoute[] = ROUTE_TABLE.filter((route) =>
+  route.path.startsWith(ACCOUNT_PREFIX),
 );
 
 export interface RouteMatch {

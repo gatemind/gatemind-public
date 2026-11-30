@@ -74,7 +74,9 @@ export {
   projects,
   setupTokens,
   tenantKeys,
+  userBackupCodes,
   userCredentials,
+  userTotp,
   users,
   workspaces,
 } from './schema';
@@ -86,3 +88,9 @@ export type {
 } from './schema-description';
 export { TENANT_COLUMN, type TenantRulesOptions, checkTenantRules } from './tenant-rules';
 export { UserManagementStore } from './identity/user-management-store';
+export {
+  BackupCodeRepository,
+  TotpRepository,
+  TotpStore,
+  type StoredTotp,
+} from './identity/totp-store';

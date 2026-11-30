@@ -2,7 +2,9 @@ import { createPasswordHasher, createUserManagement } from '@gatemind/auth';
 import { DEFAULT_ORGANIZATION_ID, UserManagementStore } from '@gatemind/database';
 import { composeOss } from '@gatemind/composition';
 import { createEnvFileSecretStore, loadConfigOrExit } from '@gatemind/config';
+import { createAccountSecurityRoute } from './account-security-route';
 import { buildSignIn } from './sign-in-setup';
+import { buildTotp } from './totp-setup';
 import { createSignInRoute } from './sign-in-route';
 import { startFirstAdminSetup } from './first-admin-setup';
 import { createSetupRoute } from './setup-route';
@@ -39,9 +41,12 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // Story 1.12: the TOTP service also checks the second factor at sign-in.
+  let totp: Awaited<ReturnType<typeof buildTotp>>;
   let signIn: Awaited<ReturnType<typeof buildSignIn>>;
   try {
-    signIn = await buildSignIn(runtime, secretStore);
+    totp = await buildTotp(runtime, secretStore);
+    signIn = await buildSignIn(runtime, secretStore, totp);
   } catch (error) {
     await runtime.close();
     say(`Gatemind cannot start. ${describeStartupError(error)}`);
@@ -63,6 +68,8 @@ async function main(): Promise<void> {
     users: () => userManagement,
   });
 
+  const accountRoute = createAccountSecurityRoute({ signIn: () => signIn, totp: () => totp });
+
   let running: Awaited<ReturnType<typeof startServer>>;
   try {
     running = await startServer({
@@ -75,7 +82,8 @@ async function main(): Promise<void> {
         (request, response) =>
           signInRoute(request, response) ||
           setupRoute(request, response) ||
-          userRoute(request, response),
+          userRoute(request, response) ||
+          accountRoute(request, response),
       ),
     });
   } catch (error) {

@@ -55,6 +55,7 @@
     "bullmq": "6.5.4",
     "drizzle-orm": "0.45.4",
     "ioredis": "6.0.0",
-    "mysql2": "3.24.6"
+    "mysql2": "3.24.6",
+    "otpauth": "9.6.0"
   }
 }

@@ -22,7 +22,13 @@ const future = (): Date => new Date(Date.now() + 60 * 60 * 1000);
 
 async function wipeIdentity(): Promise<void> {
   // Child tables first: credentials reference users.
-  for (const table of ['user_credentials', 'users', 'setup_tokens']) {
+  for (const table of [
+    'user_backup_codes',
+    'user_totp',
+    'user_credentials',
+    'users',
+    'setup_tokens',
+  ]) {
     await migrator.query(`DELETE FROM ${table}`);
   }
 }

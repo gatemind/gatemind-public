@@ -4,6 +4,7 @@ import type { KeyedHasher } from '@gatemind/secrets';
 import { Secret, asTenantId } from '@gatemind/types';
 import type { PasswordHasher } from './password-hasher';
 import { normalizeEmail } from './setup-service';
+import type { SecondFactorVerifier } from './totp';
 
 /** A user with a password credential, as the sign-in service needs to see them. */
 export interface PasswordAccount {
@@ -15,6 +16,19 @@ export interface PasswordAccount {
   readonly credentialId: string | null;
   readonly failedSignIns: number;
   readonly lockedUntil: Date | null;
+  /** `true` when the user has an active TOTP factor (Story 1.12): a code is then required to sign in. */
+  readonly totpActive?: boolean;
+}
+
+/** One live session of a user, as the sessions list shows it (Story 1.12). */
+export interface SessionSummary {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly lastSeenAt: Date;
+  /** When the session ends if it stays idle, never later than its absolute end. */
+  readonly expiresAt: Date;
+  /** `true` for the session that made the request. */
+  readonly current: boolean;
 }
 
 export interface SessionRecord {
@@ -47,6 +61,21 @@ export interface SignInStorage {
   findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | undefined>;
   touchSession(id: string, now: Date, idleExpiresAt: Date): Promise<void>;
   revokeSession(id: string, now: Date): Promise<boolean>;
+  /** Live sessions of one user: not revoked, not expired. Never another user's sessions. */
+  listSessions(
+    userId: string,
+    now: Date,
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly createdAt: Date;
+      readonly lastSeenAt: Date;
+      readonly idleExpiresAt: Date;
+      readonly absoluteExpiresAt: Date;
+    }[]
+  >;
+  /** Revokes one live session that belongs to this user. `false` when it is not theirs or not live. */
+  revokeSessionForUser(id: string, userId: string, now: Date): Promise<boolean>;
 }
 
 /**
@@ -98,6 +127,12 @@ export type SignInResult =
   /** The same answer for an unknown account, a wrong password and a malformed e-mail (no enumeration). */
   | { readonly status: 'invalid_credentials' }
   | { readonly status: 'rate_limited'; readonly retryAfterMs: number }
+  /**
+   * The password is right and the user has TOTP: send the same request again with a code. No
+   * session exists yet and the failure counter is unchanged. Only a correct password gets this
+   * answer, so it does not reveal whether an address has an account.
+   */
+  | { readonly status: 'totp_required' }
   /** The limit store is down: sign-in is refused (fail closed, SEC-022). */
   | { readonly status: 'unavailable' };
 
@@ -125,6 +160,8 @@ export interface SignInServiceOptions {
   readonly audit: AuditSink;
   readonly rateLimiter: RateLimiterPort;
   readonly clock: Clock;
+  /** Checks TOTP and backup codes. Without it, a user who has TOTP cannot sign in (fail closed). */
+  readonly secondFactor?: SecondFactorVerifier;
   readonly idleTimeoutMs?: number;
   readonly absoluteTimeoutMs?: number;
 }
@@ -132,6 +169,8 @@ export interface SignInServiceOptions {
 export interface SignInInput {
   readonly email: string;
   readonly password: Secret;
+  /** A TOTP code or an unused backup code. Needed only when the account has TOTP enabled. */
+  readonly code?: Secret;
   /** Short identifier of the caller, such as an IP address. Used only for rate limiting. */
   readonly source: string;
   /**
@@ -147,6 +186,16 @@ export interface SignInService {
   authenticate(sessionToken: Secret): Promise<AuthenticateResult>;
   /** Ends the session on the server. Returns `true` if a live session was ended. */
   signOut(sessionToken: Secret): Promise<boolean>;
+  /** The caller's own live sessions, newest first (Story 1.12). Never another user's. */
+  listSessions(input: {
+    readonly userId: string;
+    readonly currentSessionId?: string;
+  }): Promise<readonly SessionSummary[]>;
+  /** Revokes one of the caller's own sessions. Another user's session id answers `not_found`. */
+  revokeUserSession(input: {
+    readonly userId: string;
+    readonly sessionId: string;
+  }): Promise<'revoked' | 'not_found'>;
 }
 
 /** Derives the CSRF token for a session. The browser must send it back on state-changing requests. */
@@ -186,6 +235,7 @@ export async function createSignInService(options: SignInServiceOptions): Promis
     audit,
     rateLimiter,
     clock,
+    secondFactor,
   } = options;
   const tenantId = asTenantId(options.tenantId);
   const idleMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
@@ -235,6 +285,17 @@ export async function createSignInService(options: SignInServiceOptions): Promis
     }
   }
 
+  /** Counts one failed attempt against the account and locks it from the threshold on. */
+  async function countFailure(account: PasswordAccount, attempted: Date): Promise<void> {
+    if (account.credentialId === null) return;
+    const failedSignIns = account.failedSignIns + 1;
+    const lock =
+      failedSignIns >= SIGNIN_LOCKOUT.threshold
+        ? new Date(attempted.getTime() + lockoutDurationMs(failedSignIns))
+        : null;
+    await storage.recordFailedSignIn(account.credentialId, failedSignIns, lock);
+  }
+
   return {
     async signIn(input) {
       const email = normalizeEmail(input.email);
@@ -263,14 +324,7 @@ export async function createSignInService(options: SignInServiceOptions): Promis
       if (account === undefined || stored === undefined || !verified || locked) {
         // A locked account gives the same answer as a wrong password, so the lock does not reveal
         // whether an address has an account. The counter does not grow while the lock holds.
-        if (account?.credentialId != null && !locked) {
-          const failedSignIns = account.failedSignIns + 1;
-          const lock =
-            failedSignIns >= SIGNIN_LOCKOUT.threshold
-              ? new Date(attempted.getTime() + lockoutDurationMs(failedSignIns))
-              : null;
-          await storage.recordFailedSignIn(account.credentialId, failedSignIns, lock);
-        }
+        if (account !== undefined && !locked) await countFailure(account, attempted);
         await audit.record({
           tenantId,
           actor: SYSTEM_SOURCE,
@@ -279,6 +333,27 @@ export async function createSignInService(options: SignInServiceOptions): Promis
         });
         return { status: 'invalid_credentials' };
       }
+
+      // Second factor (Story 1.12). Only a correct password gets this far. A missing code asks for
+      // one without touching the counter; a wrong or replayed code counts like a wrong password.
+      let usedBackupCode = false;
+      if (account.totpActive === true) {
+        if (secondFactor === undefined) return { status: 'invalid_credentials' };
+        if (input.code === undefined) return { status: 'totp_required' };
+        const factor = await secondFactor.verify(account.userId, input.code.reveal());
+        if (factor === 'invalid') {
+          await countFailure(account, attempted);
+          await audit.record({
+            tenantId,
+            actor: `user:${account.userId}`,
+            action: 'auth.signin.totp_failed',
+            target: `user:${account.userId}`,
+          });
+          return { status: 'invalid_credentials' };
+        }
+        usedBackupCode = factor === 'backup_code';
+      }
+
       if (account.credentialId !== null && (account.failedSignIns > 0 || lockedUntil !== null)) {
         await storage.resetFailedSignIns(account.credentialId);
       }
@@ -309,6 +384,14 @@ export async function createSignInService(options: SignInServiceOptions): Promis
         action: 'auth.signin.succeeded',
         target: `session:${sessionId}`,
       });
+      if (usedBackupCode) {
+        await audit.record({
+          tenantId,
+          actor: `user:${account.userId}`,
+          action: 'auth.signin.backup_code_used',
+          target: `user:${account.userId}`,
+        });
+      }
 
       return {
         status: 'signed_in',
@@ -363,6 +446,33 @@ export async function createSignInService(options: SignInServiceOptions): Promis
         });
       }
       return revoked;
+    },
+
+    async listSessions({ userId, currentSessionId }) {
+      const rows = await storage.listSessions(userId, now());
+      return rows
+        .map((row) => ({
+          id: row.id,
+          createdAt: row.createdAt,
+          lastSeenAt: row.lastSeenAt,
+          expiresAt: new Date(
+            Math.min(row.idleExpiresAt.getTime(), row.absoluteExpiresAt.getTime()),
+          ),
+          current: row.id === currentSessionId,
+        }))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    },
+
+    async revokeUserSession({ userId, sessionId }) {
+      const revoked = await storage.revokeSessionForUser(sessionId, userId, now());
+      if (!revoked) return 'not_found';
+      await audit.record({
+        tenantId,
+        actor: `user:${userId}`,
+        action: 'auth.session.revoked',
+        target: `session:${sessionId}`,
+      });
+      return 'revoked';
     },
   };
 }

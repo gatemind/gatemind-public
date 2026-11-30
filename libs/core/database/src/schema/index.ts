@@ -4,7 +4,9 @@ import { projects } from './projects';
 import { sessions } from './sessions';
 import { setupTokens } from './setup-tokens';
 import { tenantKeys } from './tenant-keys';
+import { userBackupCodes } from './user-backup-codes';
 import { userCredentials } from './user-credentials';
+import { userTotp } from './user-totp';
 import { users } from './users';
 import { workspaces } from './workspaces';
 
@@ -15,7 +17,9 @@ export {
   sessions,
   setupTokens,
   tenantKeys,
+  userBackupCodes,
   userCredentials,
+  userTotp,
   users,
   workspaces,
 };
@@ -29,6 +33,8 @@ export const coreSchema = {
   tenantKeys,
   users,
   userCredentials,
+  userTotp,
+  userBackupCodes,
   setupTokens,
   sessions,
 } as const;

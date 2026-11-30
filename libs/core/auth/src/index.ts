@@ -15,6 +15,7 @@ export {
   type AuthenticateResult,
   type PasswordAccount,
   type SessionRecord,
+  type SessionSummary,
   type SignInInput,
   type SignInResult,
   type SignInService,
@@ -59,3 +60,25 @@ export {
   type UserManagementService,
   type UserManagementStorage,
 } from './user-management';
+export { BACKUP_CODE_COUNT, generateBackupCode, normalizeBackupCode } from './backup-codes';
+export {
+  TOTP_DIGITS,
+  TOTP_ISSUER,
+  TOTP_PENDING_TTL_MS,
+  TOTP_PERIOD_SECONDS,
+  TOTP_RATE_LIMIT,
+  TOTP_WINDOW_STEPS,
+  createTotpService,
+  type BeginTotpResult,
+  type ConfirmTotpResult,
+  type DisableTotpResult,
+  type RegenerateBackupCodesResult,
+  type SecondFactorResult,
+  type SecondFactorVerifier,
+  type TotpRecord,
+  type TotpService,
+  type TotpServiceOptions,
+  type TotpStatus,
+  type TotpStorage,
+  type TotpVault,
+} from './totp';
