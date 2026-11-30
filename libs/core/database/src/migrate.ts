@@ -1,8 +1,8 @@
-import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/mysql2';
 import { migrate } from 'drizzle-orm/mysql2/migrator';
 import { createPool } from 'mysql2/promise';
 import { parseDatabaseUrl } from './connection';
+import { findMigrationsFolder } from './migration-folder';
 import { CORE_MIGRATIONS_TABLE } from './schema';
 
 export interface RunCoreMigrationsOptions {
@@ -11,7 +11,7 @@ export interface RunCoreMigrationsOptions {
   migrationsFolder?: string;
 }
 
-export const CORE_MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url));
+export const CORE_MIGRATIONS_FOLDER = findMigrationsFolder('migrations', import.meta.url);
 
 /** Applies the core migrations and records them in the core journal (ARC-052). Idempotent. */
 export async function runCoreMigrations(options: RunCoreMigrationsOptions): Promise<void> {

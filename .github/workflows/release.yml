@@ -1,0 +1,107 @@
+name: release
+
+# Story 1.14 (AC1, AC4; ARC-053, SEC-084, decisions D1 to D5).
+# Pull request: build the core packages and run the publish as a DRY RUN. Nothing is uploaded.
+# Signed tag vX.Y.Z on the default branch: publish the same packages to the private registry
+# (GitHub Packages) with the short-lived job token. No stored token secret is used.
+# After the publish step the same job signs the tarballs with a build provenance attestation
+# (actions/attest). The repository is public, so the attestation goes to the public Sigstore log.
+# `npm run check:release` proves these rules still hold, including on deliberately broken copies.
+
+on:
+  pull_request:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    name: publish dry run (no upload)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: node tools/package/build.mjs --version 0.0.0-dryrun.0 --publishable --pack
+      - run: node tools/package-check/check.mjs
+      - run: node tools/package/publish.mjs --version 0.0.0-dryrun.0 --dry-run
+
+  verify-tag:
+    name: the tag is signed, annotated and on the default branch
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "tag is not vX.Y.Z or vX.Y.Z-pre"
+          ref_type=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.type)
+          [ "$ref_type" = "tag" ] || fail "$TAG is a lightweight tag; an annotated, signed tag is required"
+          tag_sha=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)
+          verified=$(gh api "repos/$REPO/git/tags/$tag_sha" --jq .verification.verified)
+          [ "$verified" = "true" ] || fail "the signature of $TAG is not verified by GitHub"
+          default_branch=$(gh api "repos/$REPO" --jq .default_branch)
+          status=$(gh api "repos/$REPO/compare/$default_branch...$SHA" --jq .status)
+          case "$status" in
+            identical|behind) ;;
+            *) fail "the tagged commit is not on $default_branch" ;;
+          esac
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: publish to the private registry
+    needs: verify-tag
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.verify-tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          registry-url: https://npm.pkg.github.com
+          scope: '@gatemind'
+      - run: npm ci
+      - run: node tools/package/build.mjs --version "$VERSION" --publishable --pack
+      - run: node tools/package-check/check.mjs
+      - run: node tools/package/publish.mjs --version "$VERSION"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # D2a Option 1: signed build provenance for every published tarball (public repository, so
+      # the public Sigstore log is used; owner decision 2026-12-01). Verify with:
+      #   gh attestation verify <tarball> -R gatemind/gatemind-public
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/tarballs/*.tgz

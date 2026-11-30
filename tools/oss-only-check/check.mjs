@@ -10,11 +10,15 @@
 // Exit code 0 means the workspace is clean.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { forbiddenWords } from '../shared/oss-denylist.mjs';
 
 const forbiddenPaths = ['libs/ee', 'apps-ee', 'infrastructure/ee', 'tools/ee'];
-const forbiddenWords = /\b(enterprise|commercial)\b/i;
 const skipDirs = new Set(['node_modules', 'dist', '.nx', 'coverage', '.git']);
-const skipFiles = new Set(['package-lock.json', 'tools/oss-only-check/check.mjs']);
+const skipFiles = new Set([
+  'package-lock.json',
+  'tools/oss-only-check/check.mjs',
+  'tools/shared/oss-denylist.mjs',
+]);
 const textExt = /\.(ts|tsx|js|jsx|mjs|cjs|json|md|yml|yaml|txt|vue|html|css)$/;
 const dashboardBundle = 'dist/apps/dashboard';
 const bundleExt = /\.(js|mjs|css|html|json|svg|txt)$/;

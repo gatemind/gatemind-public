@@ -41,6 +41,31 @@ jobs:
       - run: npm run check:raw-sql
       # Proves only libs/core/redis-store may import a Redis-compatible client (ARC-055, ADR 0003).
       - run: npm run check:redis-import
+      # Story 1.14 (AC2): builds the core packages, proves the content check catches broken
+      # variants, then checks the real tarballs (no ee code, private path, secret or source map).
+      - run: npm run check:packages
+      - run: npm run check:scope
+      # Story 1.14 (AC1, AC4): the release workflow publishes only from a verified tag, uses no stored
+      # secret, and its dry run uploads nothing. Checked on deliberately broken copies too.
+      - run: npm run check:release
+
+  consumer-fixture:
+    name: consumer fixture (install the packed core packages outside the workspace)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Story 1.14 (AC5): installs the tarballs into a throw-away project with a lockfile, builds it
+      # and runs it. Uploads nothing; no registry is involved.
+      - run: npm run package:build
+      - run: npm run check:consumer
 
   oss-only:
     name: OSS-only build and test (no ee code present)

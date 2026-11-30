@@ -1,0 +1,17 @@
+{
+  "name": "gatemind-consumer-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Installs the core packages from their tarballs, outside the workspace (Story 1.14, AC5). The check script fills in the dependencies.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node out/index.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "6.0.3"
+  }
+}
