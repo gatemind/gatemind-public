@@ -48,14 +48,21 @@ export function fakeFetch(routes: FakeRoutes): { fetchImpl: typeof fetch; calls:
 
 // The router loads each screen on first use. Loading them all once up front keeps a test from
 // racing the first import, so "after one tick the new screen is shown" holds for every test.
-const preloaded = Promise.all([
-  import('./views/SetupView.vue'),
-  import('./views/SignInView.vue'),
-  import('./views/UnavailableView.vue'),
-  import('./views/NotFoundView.vue'),
-  import('./views/AccountView.vue'),
-  import('./views/UsersView.vue'),
-]);
+// The load starts on the first `openApp` call, not when this module is imported: a spec that only
+// uses `fakeFetch` must not leave imports running after its environment is torn down (CI failed
+// with EnvironmentTeardownError on a slower runner, Story 1.14 push).
+let preloaded: Promise<unknown> | undefined;
+function preloadScreens(): Promise<unknown> {
+  preloaded ??= Promise.all([
+    import('./views/SetupView.vue'),
+    import('./views/SignInView.vue'),
+    import('./views/UnavailableView.vue'),
+    import('./views/NotFoundView.vue'),
+    import('./views/AccountView.vue'),
+    import('./views/UsersView.vue'),
+  ]);
+  return preloaded;
+}
 
 const mounted: VueWrapper[] = [];
 afterEach(() => {
@@ -64,7 +71,7 @@ afterEach(() => {
 
 /** Mounts the whole app at a path, with its real router, services and API client. */
 export async function openApp(routes: FakeRoutes, path: string) {
-  await preloaded;
+  await preloadScreens();
   const { fetchImpl, calls } = fakeFetch(routes);
   const services = createServices({ fetchImpl });
   const router = createAppRouter(services, createMemoryHistory());
