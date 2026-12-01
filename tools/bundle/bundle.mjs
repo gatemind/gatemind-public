@@ -1,7 +1,7 @@
 // Bundles the two process entrypoints for the container image (Story 1.8):
 //   dist/bundle/server.mjs    the application (apps/server/src/main.ts)
 //   dist/bundle/migrate.mjs   the migration job (apps/server/src/migrate-main.ts)
-// The workspace libraries are bundled in through the tsconfig path aliases. The four runtime
+// The workspace libraries are bundled in through the tsconfig path aliases. The five runtime
 // dependencies stay external: the image installs them with `npm ci --omit=dev`, so their exact
 // versions come from package-lock.json and BullMQ keeps its own script files.
 // The migration folders are copied next to the bundle because the migration job reads them at run
@@ -30,7 +30,7 @@ await build({
   target: 'node22',
   format: 'esm',
   tsconfig: 'tsconfig.base.json',
-  external: ['mysql2', 'drizzle-orm', 'ioredis', 'bullmq'],
+  external: ['mysql2', 'drizzle-orm', 'ioredis', 'bullmq', 'otpauth'],
   legalComments: 'none',
   logLevel: 'info',
 });

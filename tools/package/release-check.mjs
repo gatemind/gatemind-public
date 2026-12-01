@@ -144,6 +144,13 @@ function brokenVariants(good) {
     if (!good.includes(from)) throw new Error(`proof setup is stale for "${name}": text not found`);
     return [name, good.replace(from, to)];
   };
+  // Puts the attest step directly before the publish step (the wrong order).
+  const reorder = (name, publishStep, attestStep) => {
+    if (!good.includes(publishStep) || !good.includes(attestStep)) {
+      throw new Error(`proof setup is stale for "${name}": text not found`);
+    }
+    return [name, good.replace(attestStep, '').replace(publishStep, attestStep + publishStep)];
+  };
   return [
     edit('stored token secret', 'secrets.GITHUB_TOKEN', 'secrets.NPM_TOKEN'),
     edit(
@@ -172,6 +179,11 @@ function brokenVariants(good) {
       'actions/attest@v4',
     ),
     edit('attestations write removed from the publish job', '      attestations: write\n', ''),
+    reorder(
+      'attestation step before the publish step',
+      '      - run: node tools/package/publish.mjs --version "$VERSION"\n        env:\n          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n',
+      '      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2\n        with:\n          subject-path: dist/tarballs/*.tgz\n',
+    ),
     edit(
       'packages write on the dry run',
       '    timeout-minutes: 15\n    steps:\n      - uses: actions/checkout',
